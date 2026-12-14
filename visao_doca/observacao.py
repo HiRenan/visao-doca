@@ -60,7 +60,7 @@ def metadados(entrada, opcoes, faixa, vista, t):
             "fim_s": opcoes.fim if opcoes.fim is not None else faixa.duracao / faixa.escala,
         },
         "transformacao": {
-            "versao": 1, "recorte": opcoes.recorte or vista["area_util"],
+            "versao": 2, "recorte": opcoes.recorte or vista["area_util"],
             "recorte_px": t.recorte, "redimensionado_px": t.tamanho,
         },
         "detector": {
@@ -93,7 +93,7 @@ def compativel(destino, cabecalho, amostras):
             except (ValueError, RecursionError):
                 return False
             if (not isinstance(dados, dict) or dados.get("pts") != pts
-                    or dados.get("tempo_s") != pts / amostras.escala
+                    or dados.get("tempo_s") != pts / amostras.faixa.escala
                     or not isinstance(dados.get("pessoas"), list)):
                 return False
             resumo.update(registro)
@@ -158,7 +158,7 @@ def etapa_visual(comando, opcoes):
     try:
         if comando == "projetar":
             with novo_arquivo(destino) as caminho:
-                projetar(entrada, caminho, faixa.escala, vista, t)
+                projetar(entrada, caminho, faixa, vista, t)
             return "Projeção da calibração gravada em PNG."
         return observar(entrada, destino, opcoes, faixa, vista, t)
     except OSError:

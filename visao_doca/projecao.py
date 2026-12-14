@@ -13,13 +13,13 @@ CORES = {
 }
 
 
-def projetar(entrada, destino, escala, vista, t):
+def projetar(entrada, destino, faixa, vista, t):
     try:
         from PIL import Image, ImageDraw
     except (ImportError, OSError):
         raise ErroProcessamento("Instale Pillow para projetar. Consulte o README.") from None
 
-    primeiro = Amostras(escala, [0], "select='eq(n,0)'")
+    primeiro = Amostras(faixa, [0])
     (_, rgb), = quadros_rgb(entrada, t, primeiro)
     imagem = Image.frombytes("RGB", t.tamanho, rgb)
     desenho = ImageDraw.Draw(imagem)

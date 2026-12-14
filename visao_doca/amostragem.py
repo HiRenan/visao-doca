@@ -1,12 +1,14 @@
 """Amostras por PTS, com conferência dos tempos efetivamente decodificados."""
 
+from bisect import bisect_left, bisect_right
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
 from math import isfinite
 from pathlib import Path
+import re
 import shutil
 import subprocess
-from tempfile import TemporaryFile
 
 from . import ErroProcessamento
 from .geometria import Transformacao
@@ -15,9 +17,16 @@ from .video import Faixa
 
 @dataclass
 class Amostras:
-    escala: int
+    faixa: Faixa
     pts: list[int]
-    filtro: str
+    filtro: str = ""
+
+    def candidatos(self) -> list[int]:
+        if self.filtro:
+            return self.pts
+        # Sem seleção de períodos no FFmpeg, receba o intervalo contínuo.
+        todos = self.faixa.pts
+        return todos[bisect_left(todos, self.pts[0]):bisect_right(todos, self.pts[-1])]
 
 
 def amostrar(faixa: Faixa, hz: float, inicio: float, fim: float | None) -> Amostras:
@@ -48,33 +57,75 @@ def amostrar(faixa: Faixa, hz: float, inicio: float, fim: float | None) -> Amost
     if not pts:
         raise ErroProcessamento("O intervalo não contém quadros. Confira --inicio e --fim.")
 
-    # Filtrar antes de transferir RGB reduz o tráfego entre FFmpeg e Python.
+    # O filtro usa ponto flutuante de 53 bits. Reserve um bit de margem
+    # para a divisão não arredondar até o próximo período.
+    if max(a, pts[-1] * a, b, divisor) >= 2**52:
+        return Amostras(faixa, pts)
+
     def periodo(t):
-        return f"floor(({t}*{a}-{b})/{divisor})"
+        return f"floor((({t}-({faixa.inicio}))*{a}-{b})/{divisor})"
 
-    filtro = (
-        f"select='between(pts,{pts[0]},{pts[-1]})*"
-        f"if(isnan(prev_selected_pts),1,gt({periodo('pts')},{periodo('prev_selected_pts')}))'"
-    )
-    return Amostras(escala, pts, filtro)
+    filtro = f"if(isnan(prev_selected_pts),1,gt({periodo('pts')},{periodo('prev_selected_pts')}))"
+    return Amostras(faixa, pts, filtro)
 
 
-def conferir_pts(registro, amostras):
-    registro.seek(0)
-    base = f"#tb 0: 1/{amostras.escala}".encode()
-    base_correta = False
-    pts = []
-    for linha in registro:
-        if linha.startswith(b"#"):
-            if linha.strip() == base:
-                base_correta = True
-        else:
-            try:
-                pts.append(int(linha.split(b",")[2]))
-            except (IndexError, ValueError):
-                raise ErroProcessamento("Falha ao decodificar os quadros do MP4.") from None
-    if not base_correta or pts != amostras.pts:
-        raise ErroProcessamento("Os PTS decodificados não correspondem às amostras selecionadas.")
+ETAPA = re.compile(rb"^\[showinfo@(fonte|amostra) @ [^]]+\] (.*)")
+QUADRO = re.compile(rb"n:\s*\d+ pts:\s*(-?\d+) .*?fmt:(\S+) .*? s:(\d+)x(\d+)")
+ERRO_PTS = "Os PTS decodificados não correspondem aos da faixa original."
+
+
+def conferir_decodificacao(processo, faixa, candidatos, tamanho):
+    """Leia somente os dados técnicos de showinfo, sem salvar ou exibir o diagnóstico."""
+    formato = None
+    ultimo = candidatos[-1]
+    contagens = {b"fonte": 0, b"amostra": 0}
+    esperados = {b"fonte": faixa.pts, b"amostra": candidatos}
+    bases = set()
+    try:
+        for linha in processo.stderr:
+            trecho = ETAPA.match(linha)
+            if not trecho:
+                continue
+            etapa, info = trecho.groups()
+            if info.startswith(b"config in time_base:"):
+                if not info.startswith(f"config in time_base: 1/{faixa.escala},".encode()):
+                    raise ErroProcessamento(ERRO_PTS)
+                bases.add(etapa)
+            if not info.startswith(b"n:"):
+                continue
+            dados = QUADRO.match(info)
+            if not dados:
+                raise ErroProcessamento("Falha ao conferir os quadros com showinfo do FFmpeg.")
+            tempo, pixel, largura, altura = dados.groups()
+            pts = int(tempo) - faixa.inicio
+            dimensoes = int(largura), int(altura)
+            if etapa == b"fonte":
+                if pts > ultimo:
+                    continue
+                if dimensoes != faixa.quadro:
+                    raise ErroProcessamento("As dimensões mudaram. Use um vídeo com resolução constante.")
+                if formato is not None and pixel != formato:
+                    raise ErroProcessamento("O formato de pixels mudou. Use um vídeo com formato constante.")
+                formato = pixel
+            elif dimensoes != tamanho or pixel != b"rgb24":
+                raise ErroProcessamento("As dimensões ou o formato de pixels da amostra RGB divergiram.")
+            i = contagens[etapa]
+            if i >= len(esperados[etapa]) or esperados[etapa][i] != pts:
+                raise ErroProcessamento(ERRO_PTS)
+            contagens[etapa] += 1
+        # Se o novo quadro for menor que o recorte, a reconfiguração pode
+        # falhar antes que showinfo consiga descrever esse quadro.
+        if len(bases) != 2 or contagens[b"fonte"] != bisect_right(faixa.pts, ultimo):
+            raise ErroProcessamento(
+                "O FFmpeg não confirmou os PTS até a última amostra. Confira se as dimensões "
+                "e o formato de pixels são constantes e se o FFmpeg oferece showinfo."
+            )
+        if contagens[b"amostra"] != len(candidatos):
+            raise ErroProcessamento(ERRO_PTS)
+    except Exception:
+        # Libere o leitor de RGB mesmo se o filtro parar antes da primeira amostra.
+        processo.kill()
+        raise
 
 
 def quadros_rgb(entrada: Path, t: Transformacao, amostras: Amostras):
@@ -83,39 +134,55 @@ def quadros_rgb(entrada: Path, t: Transformacao, amostras: Amostras):
         raise ErroProcessamento("ffmpeg ausente no PATH. Execute python -m visao_doca verificar.")
     x, y, direita, base = t.recorte
     largura, altura = t.tamanho
+    faixa = amostras.faixa
+    candidatos = amostras.candidatos()
+    primeiro = faixa.inicio + amostras.pts[0]
+    ultimo = faixa.inicio + amostras.pts[-1]
+    selecao = f"between(pts,{primeiro},{ultimo})"
+    if amostras.filtro:
+        selecao += "*" + amostras.filtro
     filtros = (
-        f"setpts=PTS-STARTPTS,{amostras.filtro},"
-        f"crop={direita-x}:{base-y}:{x}:{y}:exact=1,scale={largura}:{altura}:flags=bilinear"
+        f"showinfo@fonte=checksum=0,select='{selecao}',"
+        f"crop={direita-x}:{base-y}:{x}:{y}:exact=1,scale={largura}:{altura}:flags=bilinear,"
+        "format=rgb24,showinfo@amostra=checksum=0"
     )
-    # A mesma saída alimenta o leitor RGB e um índice temporário dos PTS.
-    # framecrc usa o segundo descritor. Uma mensagem de erro também invalida o índice.
+    # Preserve os PTS absolutos mesmo se o FFmpeg recriar a cadeia de filtros.
     comando = [
-        ffmpeg, "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
+        ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-v", "info", "-copyts",
+        "-xerror", "-err_detect", "explode",
         "-protocol_whitelist", "file", "-f", "mov", "-noautorotate", "-i", str(entrada),
-        "-map", "0:V:0", "-vf", filtros, "-frames:v", str(len(amostras.pts)),
+        "-map", "0:V:0", "-vf", filtros, "-frames:v", str(len(candidatos)),
         "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
         "-c:v", "rawvideo", "-pix_fmt", "rgb24", "-threads:v", "1",
-        "-f", "tee", "[f=rawvideo]pipe:1|[f=framecrc]pipe:2",
+        "-f", "rawvideo", "pipe:1",
     ]
     falha = "Falha ao decodificar as amostras. Confira o MP4 e o FFmpeg."
-    with TemporaryFile() as registro:
+    try:
+        processo = subprocess.Popen(
+            comando, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except OSError:
+        raise ErroProcessamento("Falha ao iniciar ffmpeg. Confira a instalação.") from None
+    # Drenar os dois canais em paralelo evita que um deles bloqueie o FFmpeg.
+    with processo, ThreadPoolExecutor(max_workers=1) as executor:
+        conferencia = executor.submit(conferir_decodificacao, processo, faixa, candidatos, t.tamanho)
         try:
-            processo = subprocess.Popen(
-                comando, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=registro,
-            )
-        except OSError:
-            raise ErroProcessamento("Falha ao iniciar ffmpeg. Confira a instalação.") from None
-        with processo:
-            try:
-                tamanho = largura * altura * 3
-                for pts in amostras.pts:
-                    quadro = processo.stdout.read(tamanho)
-                    if len(quadro) != tamanho:
-                        raise ErroProcessamento(falha)
+            tamanho = largura * altura * 3
+            alvos = iter(amostras.pts)
+            proximo = next(alvos)
+            for pts in candidatos:
+                quadro = processo.stdout.read(tamanho)
+                if len(quadro) != tamanho:
+                    break
+                if pts == proximo:
                     yield pts, quadro
-                if processo.stdout.read(1) or processo.wait():
-                    raise ErroProcessamento(falha)
-                conferir_pts(registro, amostras)
-            finally:
-                if processo.poll() is None:
-                    processo.kill()
+                    proximo = next(alvos, None)
+            if processo.stdout.read(1):
+                raise ErroProcessamento(falha)
+            codigo = processo.wait()
+            conferencia.result()
+            if codigo or proximo is not None:
+                raise ErroProcessamento(falha)
+        finally:
+            if processo.poll() is None:
+                processo.kill()

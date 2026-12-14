@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from importlib.metadata import PackageNotFoundError
 from importlib.util import find_spec
 from io import StringIO
@@ -12,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_amostragem import video_irregular
+from test_amostragem import video_blocos, video_irregular
 from test_geometria import EXEMPLO
 from visao_doca import ErroProcessamento
 from visao_doca.__main__ import main
@@ -159,6 +160,53 @@ class TestEtapasVisuais(unittest.TestCase):
             self.assertEqual(imagem.getpixel((298, 273)), (255, 255, 255))
             self.assertEqual(imagem.getpixel((300, 378)), (0, 237, 255))
         self.executar(erro="destino já existe")
+
+    @unittest.skipUnless(find_spec("numpy"), "Simulação requer NumPy")
+    def test_troca_antes_ou_depois_da_primeira_amostra_nao_publica_jsonl(self):
+        with (
+            patch("visao_doca.observacao.ler_pesos", return_value=b"simulado"),
+            patch("visao_doca.observacao.versoes", return_value={}),
+            patch("visao_doca.yolox.Detector") as detector,
+        ):
+            detector.return_value.detectar.return_value = []
+            for troca in ("tamanho", "formato"):
+                entrada = self.raiz / f"{troca}.mp4"
+                video_blocos(entrada, troca)
+                self.argumentos[1] = str(entrada)
+                for inicio in ("1.2", "0"):
+                    with self.subTest(troca=troca, inicio=inicio):
+                        originais = set(self.raiz.iterdir())
+                        self.executar(
+                            "--hz", "2", "--inicio", inicio, "--fim", "2.3",
+                            "--saida", str(self.raiz / f"{troca}-{inicio}.jsonl"),
+                            erro="dimensões" if troca == "tamanho" else "formato de pixels",
+                        )
+                        self.assertEqual(set(self.raiz.iterdir()), originais)
+
+    @unittest.skipUnless(find_spec("numpy"), "Simulação requer NumPy")
+    def test_reuso_recusa_transformacao_antiga_mesmo_com_rodape_integro(self):
+        with (
+            patch("visao_doca.observacao.ler_pesos", return_value=b"simulado"),
+            patch("visao_doca.observacao.versoes", return_value={}),
+            patch("visao_doca.yolox.Detector") as detector,
+        ):
+            detector.return_value.detectar.return_value = []
+            self.executar()
+            atual = self.saida.read_bytes()
+            cabecalho, *amostras, rodape = atual.splitlines(keepends=True)
+            antigo = json.loads(cabecalho)
+            antigo["metadados"]["transformacao"]["versao"] = 1
+            corpo = (json.dumps(antigo, sort_keys=True, ensure_ascii=False) + "\n").encode()
+            corpo += b"".join(amostras)
+            fim = json.loads(rodape)
+            fim["sha256"] = hashlib.sha256(corpo).hexdigest()
+            anterior = corpo + (json.dumps(fim, sort_keys=True) + "\n").encode()
+            self.saida.write_bytes(anterior)
+            self.executar("--reutilizar", erro="incompatíveis")
+            self.assertEqual(self.saida.read_bytes(), anterior)
+            self.saida.write_bytes(atual)
+            self.assertIn("Reuso confirmado", self.executar("--reutilizar"))
+            detector.assert_called_once()
 
     @unittest.skipUnless(find_spec("numpy"), "Simulação requer NumPy")
     def test_reuso_confere_pts_conteudo_e_medicao_independente_da_politica(self):
