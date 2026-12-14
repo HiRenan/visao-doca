@@ -55,11 +55,13 @@ Inspect `git status --short` and `git diff --cached` before committing. Before p
 
 ### How we work
 
+- **Workspace.** Coordinate from the primary checkout of `visao-doca`. Keep local plans under the ignored `privado/` directory there. Keep customer files outside the checkout. Use the task worktree for implementation and independent review.
+- **Codex sessions.** In Orca, launch new Codex worktrees and review tabs with `--model gpt-6.3-astra --effort max`. Check the active model before assigning the task.
 - **Renan** owns scope, architecture, ambiguous business rules, visual direction and approval of each merge. Ask before deploying, using a paid service or contacting others.
 - **Atenas** coordinates in Orca, writes the specification, checks the diff, pushes the branch, opens the draft PR and updates Linear.
 - **Nefesto** implements, tests and reports. Use Codex for Python, computer vision and backend work. Wait for Atenas to approve the plan. Use Claude Code for all frontend work, with plan mode, Renan's approval in the terminal and the `frontend-design` skill. Show visual alternatives when a design decision is open.
 - **Argos** reviews the exact commit in a fresh session on the same worktree using the same agent type. Run tests independently. For frontend work, check desktop and mobile in a browser. Conclude with **Validado**, **Precisa corrigir** or **Bloqueado**.
 
-Use one worktree and one PR per task. Branch from `develop` as `<type>/MAI-<number>-<description>`. Isolate test data, outputs and ports. Run one resource-intensive job at a time on the machine. Fixes get new commits and another review. Squash into `develop` only with Renan's explicit approval for that PR and the reviewed commit.
+Use one worktree and one PR per task. Branch from `develop` as `<type>/MAI-<number>-<description>`. Isolate test data, outputs and ports. Run one resource-intensive job at a time on the machine. Fixes get new commits and another review. Squash into `develop` only with Renan's explicit approval for that PR and the reviewed commit. Reserve `main` for releases that Renan approves separately.
 
 Write this guide in English. Use Brazilian Portuguese for user-facing messages, the CLI, project documentation and commit messages. Write commits as a short statement in the present tense. See the README for commands supported by the current version. The local `fluxo-da-equipe` skill and `visao-doca-equipe` role files describe coordination on Renan's machine. The application must run independently of those resources.
