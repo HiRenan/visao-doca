@@ -1,6 +1,6 @@
 # Resultado por vídeo · contrato JSON 1.0
 
-Especificação para a futura análise local em CPU, conforme as [regras de revisão](regras.md). A CLI atual verifica o ambiente e ainda não produz esse resultado nem o vídeo marcado.
+Especificação para a futura análise local em CPU, conforme as [regras de revisão](regras.md). A CLI atual verifica o ambiente e gera um vídeo com relógio e este JSON sem análise visual, com estado e fluxo inconclusivos por toda a duração.
 
 Comece pelos exemplos completos. Em [42 s com ocorrências](exemplos/com-ocorrencias.json), há dois avisos e uma interação para revisão. Em [38 s sem ocorrências](exemplos/sem-ocorrencias.json), a visita continua visível enquanto uma obstrução interrompe as contagens.
 
