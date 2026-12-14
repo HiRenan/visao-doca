@@ -1,0 +1,100 @@
+{
+  "versao": "1.0",
+  "video_id": "sintetico-a",
+  "duracao_s": 42,
+  "parametros": {
+    "espera_doca_s": 30,
+    "permanencia_s": 20,
+    "pausa_entre_visitas_s": null
+  },
+  "docas": [
+    {
+      "id": "d1",
+      "linha_do_tempo": [
+        {
+          "inicio_s": 0, "fim_s": 32,
+          "porta": "aberta", "veiculo": false, "fluxo": "sem_transferencia",
+          "sinais": ["Vão livre e faixa de parada vazia.", "Nenhum volume cruza o vão."]
+        },
+        {
+          "inicio_s": 32, "fim_s": 36,
+          "porta": "aberta", "veiculo": false, "fluxo": "transferencia",
+          "sinais": ["Carrinho com caixas cruza o vão em direção ao interior."]
+        },
+        {
+          "inicio_s": 36, "fim_s": 42,
+          "porta": "fechada", "veiculo": null, "fluxo": "nao_se_aplica",
+          "sinais": ["A porta cobre toda a abertura."]
+        }
+      ],
+      "resumo": {
+        "estado_s": {
+          "fechada": 6, "aberta_com_veiculo": 0,
+          "aberta_sem_veiculo": 36, "inconclusivo": 0
+        },
+        "espera_s": 32, "pausa_com_veiculo_s": 0,
+        "operacao_s": 4, "fluxo_inconclusivo_s": 0,
+        "ocupacao_s": 34, "ocupacao_simultanea_s": 18
+      }
+    }
+  ],
+  "presencas": [
+    {
+      "doca_id": "d1", "rastro_id": "r1", "zona": "critica",
+      "duracao_ativa_s": 34,
+      "visitas": [
+        {
+          "id": "v1", "inicio_s": 6, "fim_s": 40,
+          "limite_inicio": "observado", "limite_fim": "observado",
+          "movimento": [
+            {"inicio_s": 6, "fim_s": 8, "nivel": "deslocamento", "sinais": ["Avanço até a lateral do vão."]},
+            {"inicio_s": 8, "fim_s": 36, "nivel": "pouco", "sinais": ["Posição estável dentro da área crítica."]},
+            {"inicio_s": 36, "fim_s": 40, "nivel": "deslocamento", "sinais": ["Deslocamento ao longo da porta até sair da zona."]}
+          ]
+        }
+      ]
+    },
+    {
+      "doca_id": "d1", "rastro_id": "r2", "zona": "mesa",
+      "duracao_ativa_s": 18,
+      "visitas": [
+        {
+          "id": "v2", "inicio_s": 20, "fim_s": 38,
+          "limite_inicio": "observado", "limite_fim": "observado",
+          "movimento": [
+            {"inicio_s": 20, "fim_s": 38, "nivel": "pouco", "sinais": ["Posição estável junto à mesa."]}
+          ]
+        }
+      ]
+    }
+  ],
+  "ocorrencias": [
+    {
+      "id": "o1", "doca_id": "d1", "tipo": "espera_doca", "visita_id": null,
+      "inicio_s": 0, "confirmacao_s": 30, "fim_s": 32,
+      "limite_inicio": "arquivo", "limite_fim": "observado",
+      "decisao": "aviso",
+      "motivo": "A espera atingiu 30 s e terminou com a passagem do carrinho.",
+      "sinais": ["Porta aberta.", "Faixa sem veículo.", "Vão visível sem transferência."],
+      "confianca": {"nivel": "alta", "justificativa": "A faixa e o vão ficaram inteiramente visíveis durante a contagem."}
+    },
+    {
+      "id": "o2", "doca_id": "d1", "tipo": "permanencia", "visita_id": "v1",
+      "inicio_s": 8, "confirmacao_s": 28, "fim_s": 32,
+      "limite_inicio": "observado", "limite_fim": "observado",
+      "decisao": "aviso",
+      "motivo": "A permanência atingiu 20 s. A transferência encerrou a contagem durante a visita.",
+      "sinais": ["Pouco deslocamento na área crítica.", "Vão aberto sem transferência visível."],
+      "confianca": {"nivel": "alta", "justificativa": "O rastro permaneceu dentro da zona e o vão esteve visível sem interrupção."}
+    },
+    {
+      "id": "o3", "doca_id": "d1", "tipo": "interacao", "visita_id": "v1",
+      "inicio_s": 38, "confirmacao_s": null, "fim_s": 40,
+      "limite_inicio": "observado", "limite_fim": "observado",
+      "decisao": "revisao",
+      "motivo": "Rever a aproximação da mão à fresta inferior da porta fechada.",
+      "sinais": ["Mão desce junto à base da porta e se afasta.", "A borda encobre as pontas dos dedos."],
+      "confianca": {"nivel": "media", "justificativa": "A trajetória é visível. Há dúvida sobre o contato com a fresta."}
+    }
+  ]
+}

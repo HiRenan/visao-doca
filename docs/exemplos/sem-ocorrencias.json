@@ -1,0 +1,57 @@
+{
+  "versao": "1.0",
+  "video_id": "sintetico-b",
+  "duracao_s": 38,
+  "parametros": {
+    "espera_doca_s": 30,
+    "permanencia_s": 20,
+    "pausa_entre_visitas_s": null
+  },
+  "docas": [
+    {
+      "id": "d1",
+      "linha_do_tempo": [
+        {
+          "inicio_s": 0, "fim_s": 18,
+          "porta": "aberta", "veiculo": false, "fluxo": "sem_transferencia",
+          "sinais": ["Porta aberta, faixa vazia e vão visível sem passagem de carga."]
+        },
+        {
+          "inicio_s": 18, "fim_s": 21,
+          "porta": "inconclusiva", "veiculo": null, "fluxo": "nao_observavel",
+          "sinais": ["Obstrução encobre a porta, o vão e a faixa de parada."]
+        },
+        {
+          "inicio_s": 21, "fim_s": 38,
+          "porta": "aberta", "veiculo": false, "fluxo": "sem_transferencia",
+          "sinais": ["Vão novamente visível, porta aberta e faixa vazia.", "Nenhuma transferência visível."]
+        }
+      ],
+      "resumo": {
+        "estado_s": {
+          "fechada": 0, "aberta_com_veiculo": 0,
+          "aberta_sem_veiculo": 35, "inconclusivo": 3
+        },
+        "espera_s": 35, "pausa_com_veiculo_s": 0,
+        "operacao_s": 0, "fluxo_inconclusivo_s": 3,
+        "ocupacao_s": 38, "ocupacao_simultanea_s": 0
+      }
+    }
+  ],
+  "presencas": [
+    {
+      "doca_id": "d1", "rastro_id": "r1", "zona": "critica",
+      "duracao_ativa_s": 38,
+      "visitas": [
+        {
+          "id": "v1", "inicio_s": 0, "fim_s": 38,
+          "limite_inicio": "arquivo", "limite_fim": "arquivo",
+          "movimento": [
+            {"inicio_s": 0, "fim_s": 38, "nivel": "pouco", "sinais": ["Rastro visível e estável na área crítica, inclusive durante a obstrução do vão."]}
+          ]
+        }
+      ]
+    }
+  ],
+  "ocorrencias": []
+}
