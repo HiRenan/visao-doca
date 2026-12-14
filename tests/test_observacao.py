@@ -28,6 +28,34 @@ def sem_extras(*argumentos):
 
 
 class TestOpcionais(unittest.TestCase):
+    def test_projetar_recusa_regioes_sem_vertices_suficientes_antes_de_ler_o_video(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            config = raiz / "calibracao.json"
+            saida = raiz / "contornos.png"
+            for campo, exigencia in (
+                ("vao", "quatro vértices"),
+                ("trabalho", "pelo menos três vértices"),
+                ("proximidade", "pelo menos três vértices"),
+                ("mesa", "pelo menos três vértices"),
+                ("direcao_carga", "origem e destino"),
+            ):
+                for pontos in ([], [[0.4, 0.5]]):
+                    with self.subTest(campo=campo, pontos=pontos):
+                        dados = json.loads(EXEMPLO.read_bytes())
+                        dados["calibracao"]["cam-1"]["docas"]["d1"][campo] = pontos
+                        config.write_text(json.dumps(dados), encoding="utf-8")
+                        resposta = sem_extras(
+                            "projetar", str(raiz / "sintetico.mp4"), "--camera", "cam-1",
+                            "--config", str(config), "--saida", str(saida),
+                        )
+                        self.assertEqual(resposta.returncode, 1)
+                        self.assertNotIn("Traceback", resposta.stderr)
+                        self.assertIn(campo, resposta.stderr)
+                        self.assertIn(exigencia, resposta.stderr)
+                        self.assertEqual(resposta.stdout, "")
+                        self.assertFalse(saida.exists())
+
     def test_ajudas_sem_dependencias(self):
         for comando in ([], ["verificar"], ["processar"], ["projetar"], ["observar"]):
             with self.subTest(comando=comando):

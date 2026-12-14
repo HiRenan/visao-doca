@@ -58,9 +58,14 @@ def validar_regiao(nome, pontos, area):
         return
 
     n = len(pontos)
+    if nome == "vao" and n != 4:
+        raise ErroProcessamento("Informe exatamente quatro vértices em vao.")
+    if n < 3:
+        raise ErroProcessamento(f"Informe pelo menos três vértices em {nome}.")
+
     giros = [orientacao(pontos[i - 2], pontos[i - 1], pontos[i]) for i in range(n)]
     if nome == "vao":
-        if n == 4 and min(giros) > 0:
+        if min(giros) > 0:
             a, b, c, d = pontos
             esquerda = max(a[0], d[0]) < min(b[0], c[0])
             topo = max(a[1], b[1]) < min(c[1], d[1])
@@ -70,8 +75,8 @@ def validar_regiao(nome, pontos, area):
             "Informe um vão convexo em sentido horário a partir do canto superior esquerdo."
         )
 
-    if n < 3 or 0 in giros:
-        raise ErroProcessamento(f"Use pelo menos três vértices sem lados colineares em {nome}.")
+    if 0 in giros:
+        raise ErroProcessamento(f"Evite três vértices consecutivos alinhados em {nome}.")
     lados = list(pairwise(pontos + pontos[:1]))
     for i, j in combinations(range(n), 2):
         if j - i not in (1, n - 1) and cruzam(*lados[i], *lados[j]):
