@@ -2,6 +2,8 @@
 
 Esta versão verifica se a máquina consegue executar FFmpeg e FFprobe. A análise de atividade nas docas será implementada em outra etapa.
 
+Consulte as [regras de revisão](docs/regras.md) e o [contrato JSON com exemplos sintéticos](docs/contrato-json.md) da futura análise local.
+
 ## Verificar o ambiente
 
 O ambiente de referência usa Python 3.13 e uma distribuição do FFmpeg que inclui `ffmpeg` e `ffprobe`. Adicione a pasta dos dois executáveis ao `PATH`. A CLI e os testes usam a biblioteca padrão do Python e rodam em CPU.
