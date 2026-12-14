@@ -12,6 +12,8 @@ LIMITE_SEGUNDOS = 5
 AJUDA = """Uso
   python -m visao_doca verificar         Verifica as versões de FFmpeg e FFprobe no PATH.
   python -m visao_doca processar --help  Explica como gerar um vídeo com relógio e o JSON.
+  python -m visao_doca projetar --help   Confere os contornos da calibração em PNG.
+  python -m visao_doca observar --help   Observa pessoas localmente com YOLOX-S em CPU.
   python -m visao_doca --help            Exibe esta ajuda (também aceita -h)."""
 
 AJUDA_PROCESSAR = """Uso
@@ -22,7 +24,67 @@ AJUDA_PROCESSAR = """Uso
   --config    JSON local em UTF-8, por exemplo {"cameras":{"cam-1":["d1","d2"]}}.
   --saida     Pasta nova para video.mp4 e resultado.json em um diretório existente.
 
-A cópia em CPU tem relógio e não tem áudio. Ainda não há análise visual."""
+A cópia em CPU tem relógio e não tem áudio. Este comando não faz análise visual."""
+
+AJUDA_PROJETAR = """Uso
+  python -m visao_doca projetar ENTRADA --camera ID --config ARQUIVO --saida NOVO.png
+    [--recorte X0 Y0 X1 Y1]
+
+Projeta as áreas calibradas no primeiro quadro de um MP4 local. Requer Pillow.
+Use frações do quadro original no recorte. Por padrão usa a área útil."""
+
+AJUDA_OBSERVAR = """Uso
+  python -m visao_doca observar ENTRADA --camera ID --config ARQUIVO --modelo PESO
+    --saida ARQUIVO.jsonl [--recorte X0 Y0 X1 Y1] [--hz HZ] [--inicio S] [--fim S]
+    [--confianca VALOR] [--iou VALOR] [--reutilizar]
+
+Observa um MP4 local com YOLOX-S do OpenCV Zoo em CPU. Requer NumPy e ONNX Runtime.
+  --modelo       Caminho local do ONNX conferido por SHA-256.
+  --recorte      Frações do quadro original. Por padrão usa a área útil calibrada.
+  --hz           Amostras por segundo (padrão 2).
+  --inicio       Início incluído em segundos desde o primeiro quadro (padrão 0).
+  --fim          Fim excluído em segundos (padrão até o fim do arquivo).
+  --confianca    Escore mínimo de pessoa (padrão 0.3).
+  --iou          Sobreposição máxima entre caixas (padrão 0.45).
+  --reutilizar   Confere o JSONL existente em --saida sem executar inferência.
+
+Gera apenas observações locais em arquivo novo, sem alertas ou rastreamento."""
+
+
+def comando_visual(comando: str, argumentos: list[str]) -> int:
+    ajuda = AJUDA_PROJETAR if comando == "projetar" else AJUDA_OBSERVAR
+    if argumentos in (["-h"], ["--help"]):
+        print(ajuda)
+        return 0
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("entrada")
+    parser.add_argument("--camera", required=True)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--saida", required=True)
+    parser.add_argument("--recorte", type=float, nargs=4)
+    if comando == "observar":
+        parser.add_argument("--modelo", required=True)
+        parser.add_argument("--hz", type=float, default=2.0)
+        parser.add_argument("--inicio", type=float, default=0.0)
+        parser.add_argument("--fim", type=float)
+        parser.add_argument("--confianca", type=float, default=0.3)
+        parser.add_argument("--iou", type=float, default=0.45)
+        parser.add_argument("--reutilizar", action="store_true")
+    try:
+        opcoes = parser.parse_args(argumentos)
+    except argparse.ArgumentError:
+        print(ajuda, file=sys.stderr)
+        return 2
+
+    from .observacao import etapa_visual
+
+    try:
+        print(etapa_visual(comando, opcoes))
+    except ErroProcessamento as erro:
+        print(f"Erro ao {comando}. {erro}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def comando_processar(argumentos: list[str]) -> int:
@@ -87,6 +149,8 @@ def consultar_versao(nome: str) -> tuple[bool, str]:
 
 
 def main(argumentos: list[str]) -> int:
+    if argumentos[:1] in (["projetar"], ["observar"]):
+        return comando_visual(argumentos[0], argumentos[1:])
     if argumentos[:1] == ["processar"]:
         return comando_processar(argumentos[1:])
     if argumentos in (["-h"], ["--help"], ["verificar", "-h"], ["verificar", "--help"]):

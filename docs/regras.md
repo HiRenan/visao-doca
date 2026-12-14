@@ -1,6 +1,6 @@
 # Regras de revisão de docas e presenças
 
-Esta especificação orienta a futura análise local em CPU. Hoje a CLI verifica o ambiente e gera uma cópia com relógio e um JSON sem análise visual. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no resultado e no vídeo marcado.
+Esta especificação orienta a futura análise local em CPU. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado e ainda não aplicam estas regras. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no resultado e no vídeo marcado.
 
 | O que revisar | Quando sinalizar |
 | --- | --- |

@@ -1,12 +1,14 @@
 # Visão Doca
 
-O Visão Doca verifica o ambiente e processa um MP4 local por vez em CPU. Gera uma cópia com relógio e um JSON 1.0 para conferir os tempos de cada doca. **Ainda não há análise visual.** As listas vazias de presenças e ocorrências não permitem concluir que nada aconteceu.
+O Visão Doca verifica o ambiente e processa um MP4 local por vez em CPU. O comando `processar` gera uma cópia com relógio e um JSON 1.0 para conferir os tempos de cada doca. As listas vazias de presenças e ocorrências não permitem concluir que nada aconteceu.
+
+Para experimentar a detecção de pessoas, use [calibração e observações locais](docs/observacoes.md). Os comandos opcionais `projetar` e `observar` gravam arquivos separados. O vídeo com relógio e o JSON 1.0 continuam sem análise visual.
 
 Consulte as [regras de revisão](docs/regras.md) e o [contrato JSON com exemplos sintéticos](docs/contrato-json.md) da futura análise local.
 
 ## Verificar o ambiente
 
-O ambiente de referência usa Python 3.13 e FFmpeg e FFprobe 8.0.1. Adicione a pasta dos dois executáveis ao `PATH`. Para processar, use uma distribuição com decodificadores H.264 e HEVC, `libx264`, filtro `drawtext` com uma fonte disponível e filtro de fluxo de bits `setts`. A CLI usa apenas a biblioteca padrão do Python.
+O ambiente de referência usa Python 3.13 e FFmpeg e FFprobe 8.0.1. Adicione a pasta dos dois executáveis ao `PATH`. Para processar, use uma distribuição com decodificadores H.264 e HEVC, `libx264`, filtro `drawtext` com uma fonte disponível e filtro de fluxo de bits `setts`. As ajudas, `verificar` e `processar` usam apenas a biblioteca padrão do Python.
 
 Na raiz do repositório, execute
 
@@ -14,6 +16,8 @@ Na raiz do repositório, execute
 python -m visao_doca --help
 python -m visao_doca verificar
 python -m visao_doca processar --help
+python -m visao_doca projetar --help
+python -m visao_doca observar --help
 ```
 
 O diagnóstico consulta os dois programas e dá até cinco segundos para cada um informar sua versão. O código de saída é `0` quando ambos respondem com a versão. Se algum falhar, o comando mostra qual precisa de atenção, sugere uma ação e retorna `1`.
@@ -26,7 +30,7 @@ python -m visao_doca processar ENTRADA --camera ID --config ARQUIVO --saida PAST
 
 Use caminhos locais. A entrada deve ser um MP4 H.264 ou HEVC, com ou sem áudio. Escolha uma pasta de saída que ainda não exista, dentro de um diretório existente. O comando mantém o original e recusa destinos já ocupados, inclusive pastas vazias.
 
-No arquivo de configuração JSON em UTF-8, associe a cada câmera uma lista de uma ou mais docas. Use identificadores de texto não vazios e sem repetição. O comando usa só a câmera indicada em `--camera`.
+No arquivo de configuração JSON em UTF-8, associe a cada câmera uma lista de uma ou mais docas. Use identificadores de texto não vazios e sem repetição. A leitura recusa chaves repetidas em qualquer objeto, inclusive uma câmera declarada duas vezes. O comando usa só a câmera indicada em `--camera`.
 
 ```json
 {"cameras": {"cam-1": ["d1", "d2"], "cam-2": ["d3"]}}
@@ -69,6 +73,8 @@ python -m unittest discover -s tests -v
 ```
 
 Os testes geram vídeos sintéticos em pastas temporárias. Conferem os tempos, o último quadro, os dados do JSON e a proteção dos arquivos em caso de falha. Se faltar FFmpeg ou FFprobe, o `unittest` marca as integrações como puladas (`skipped`). A geração do exemplo HEVC dos testes requer `libx265`.
+
+Os testes das etapas visuais também indicam quando faltam os pacotes opcionais. Para incluir a execução real em CPU, defina `VISAO_DOCA_YOLOX` com o caminho do [modelo local conferido](docs/observacoes.md) antes de rodar a suíte.
 
 ## Privacidade
 
