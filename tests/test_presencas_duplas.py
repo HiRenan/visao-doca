@@ -31,20 +31,44 @@ def escalas_distintas(x, y, sentido, larguras=(88, 16)):
             pessoa(600 + sentido * 8, 350, 48, larguras[1])]
 
 
-def dupla_subpixel(x, espelho):
-    def caixa(x, y, altura, largura):
-        p = pessoa(x, y, altura, largura)
-        if espelho:
-            # Refletir cada borda separadamente pode deslocar o centro.
-            centro = 1 - p["posicao"][0]
-            raio = (p["caixa"][2] - p["caixa"][0]) / 2
-            p["caixa"][0], p["caixa"][2] = centro - raio, centro + raio
-            p["posicao"][0] = centro
-        return p
+def caixa_subpixel(x, y, altura, largura, espelho):
+    p = pessoa(x, y, altura, largura)
+    if espelho:
+        # Refletir cada borda separadamente pode deslocar o centro.
+        centro = 1 - p["posicao"][0]
+        raio = (p["caixa"][2] - p["caixa"][0]) / 2
+        p["caixa"][0], p["caixa"][2] = centro - raio, centro + raio
+        p["posicao"][0] = centro
+    return p
 
-    fixa = caixa(643.065, 350, 0.27, 0.1)
-    return ([caixa(642.935, 350, 2, 1), fixa], [caixa(x, 350.05, 2, 1), fixa],
-            [caixa(x, 350.05, 2, 1.1), fixa])
+
+def dupla_subpixel(x, espelho):
+    fixa = caixa_subpixel(643.065, 350, 0.27, 0.1, espelho)
+    return ([caixa_subpixel(642.935, 350, 2, 1, espelho), fixa],
+            [caixa_subpixel(x, 350.05, 2, 1, espelho), fixa],
+            [caixa_subpixel(x, 350.05, 2, 1.1, espelho), fixa])
+
+
+def decodificar_recorte(tensor, lado):
+    from visao_doca.geometria import Transformacao
+    from visao_doca.yolox import decodificar
+
+    quadro = (3840, 2160)
+    recorte = [2323 / 3840, 1350 / 2160, (2323 + lado) / 3840, (1350 + lado) / 2160]
+    tr = Transformacao.criar(quadro, [0, 0, 1, 1], recorte)
+    caixas = sorted(decodificar(tensor, tr, 0.3, 0.45), key=lambda p: p["posicao"][0])
+    return caixas, dict(quadro=quadro, recorte=recorte)
+
+
+def vinculos(motivo, *ids):
+    return [(f"r{i}", motivo) for i in ids]
+
+
+def incluir_intervalo(trechos, inicio, fim):
+    if trechos and trechos[-1][1] == inicio:
+        trechos[-1][1] = fim
+    else:
+        trechos.append([inicio, fim])
 
 
 def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300), *, inicio=None):
@@ -116,29 +140,38 @@ class TestDuplas(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual([a["pts"] for a in self.amostras if a["cobertura"] == "lacuna"], list(lacunas))
 
-        # Referência por PTS e retângulo, independente das visitas e dos IDs.
+        # União e soma independem dos IDs. Confira também as visitas de cada ID publicado.
         fins = [t for t, _ in serie[1:]] + [duracao]
         for resumo in (d["resumo"] for d in dados if "resumo" in d):
             (x0, y0), _, (x1, y1), _ = DOCA[resumo["zona"]]
             intervalos = []
+            por_id = {}
             soma = 0
-            for (pts, quadro), fim in zip(serie, fins):
+            for (pts, quadro), fim, amostra in zip(serie, fins, self.amostras, strict=True):
                 if pts in lacunas:
                     continue
+                for p in amostra["pessoas"]:
+                    if p["rastro_id"] and resumo["zona"] in p["zonas"].get(resumo["doca_id"], []):
+                        incluir_intervalo(por_id.setdefault(p["rastro_id"], []), pts, fim)
                 n = sum(x0 <= p["posicao"][0] <= x1 and y0 <= p["posicao"][1] <= y1
                         for p in quadro if p is not None and not p["cortada"])
                 if n:
-                    if intervalos and intervalos[-1][1] == pts:
-                        intervalos[-1][1] = fim
-                    else:
-                        intervalos.append([pts, fim])
+                    incluir_intervalo(intervalos, pts, fim)
                     soma += n * (fim - pts)
             self.assertEqual([[i["inicio_pts"], i["fim_pts"]] for i in resumo["intervalos"]], intervalos)
             self.assertEqual(resumo["ocupacao_s"], sum(y - x for x, y in intervalos) / 1000)
             self.assertEqual(resumo["soma_individual_s"], soma / 1000)
             visitas = [d["visita"] for d in dados if d.get("visita", {}).get("zona") == resumo["zona"]]
             self.assertAlmostEqual(sum(v["duracao_s"] for v in visitas), soma / 1000)
+            self.assertCountEqual([(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in visitas],
+                                  [(r, x, y) for r, trechos in por_id.items() for x, y in trechos])
+            self.assertEqual(resumo["por_rastro_s"], {r: sum(y - x for x, y in trechos) / 1000
+                                                      for r, trechos in por_id.items()})
         self.assertEqual(contar(serie, self.amostras), esperados)
+
+    def conferir_vinculos(self, *esperados):
+        self.assertEqual([[(p["rastro_id"], p["vinculo"]) for p in a["pessoas"]]
+                          for a in self.amostras if a["pessoas"]], list(esperados))
 
     def test_contador_distingue_caixas_com_os_mesmos_pes_e_valida_a_ordem(self):
         quadro = [pessoa(616, 350, 112, 20), pessoa(616, 350, 121, 50)]
@@ -599,12 +632,6 @@ class TestDuplas(unittest.TestCase):
     def test_subpixel_no_tensor_com_recorte_em_quadro_nao_quadrado(self):
         import numpy as np
         from test_yolox import incluir, previsao
-        from visao_doca.geometria import Transformacao
-        from visao_doca.yolox import decodificar
-
-        quadro = (3840, 2160)
-        recorte = [2323 / 3840, 1350 / 2160, 2414 / 3840, 1441 / 2160]
-        tr = Transformacao.criar(quadro, [0, 0, 1, 1], recorte)
 
         def detectar(mover, largura):
             tensor = previsao()
@@ -613,17 +640,134 @@ class TestDuplas(unittest.TestCase):
             raio = 16 * np.exp(float(tensor[0, i, 3]))
             tensor[0, i, 1] = (80 + 2.71 * mover - raio) / 32
             incluir(tensor, 185.328125, 392, 16, 16, 16)
-            return sorted(decodificar(tensor, tr, 0.3, 0.45), key=lambda p: -p["altura"])
+            return decodificar_recorte(tensor, 91)
 
-        a, b, c = detectar(0, 32), detectar(1, 32), detectar(1, 64)
+        a, opcoes = detectar(0, 32)
+        b, _ = detectar(1, 32)
+        c, _ = detectar(1, 64)
         self.conferir_ponto_medio(a, b)
         self.conferir_ponto_medio(a, c)
-        self.conferir_historias_de_distancia(a, b, 2, False, (1, 2), quadro=quadro, recorte=recorte)
+        self.conferir_historias_de_distancia(a, b, 2, False, (1, 2), **opcoes)
         for t in (400, 401):
             with self.subTest(t=t):
-                self.conferir([(0, a), (125, a), (250, a), (t, c)], 500, (4, 2, 0, 0),
-                              hz=8, quadro=quadro, recorte=recorte)
+                self.conferir([(0, a), (125, a), (250, a), (t, c)], 500, (4, 2, 0, 0), hz=8, **opcoes)
                 self.conferir_trechos_da_dupla((0, t, 500), 1, 2)
+
+    def conferir_veto_no_raio(self, a, b, *, fora=False, espelho=False, **opcoes):
+        self.conferir_ponto_medio(a, b)
+        ultimo = vinculos("ambiguo", 3, 4)
+        if fora:
+            # Nenhuma origem alcança o ponto médio. Só a caixa fixa segue em disputa.
+            ultimo = [("r3", "ambiguo"), ("r4", "novo")] if espelho else [("r3", "novo"), ("r4", "ambiguo")]
+        for t in (400, 401):
+            with self.subTest(t=t):
+                self.conferir([(0, a), (125, a), (250, a), (t, b)], 500, (4, 2, 0, 0), hz=8, **opcoes)
+                self.conferir_vinculos(vinculos("novo", 1, 2), vinculos("continuo", 1, 2),
+                                       vinculos("continuo", 1, 2), ultimo)
+
+    def test_empate_no_raio_nao_veta_a_dupla_confirmada(self):
+        for altura, espelho in product((0.129999, 0.13, 0.130001), (False, True)):
+            with self.subTest(altura=altura, espelho=espelho):
+                a = [caixa_subpixel(642.935, 350, 0.27, 0.13, espelho),
+                     caixa_subpixel(643.065, 350, 0.27, 0.065, espelho)]
+                b = [caixa_subpixel(643, 350, altura, 0.13, espelho), a[1]]
+                self.conferir_veto_no_raio(a, b, fora=altura < 0.13, espelho=espelho)
+
+    def conferir_terceiro_no_raio(self, u, v, w, concorre, espelho=False, **opcoes):
+        comuns = None
+        for evento, fim, ligadas in (("mesmas", [u, v], (4, 0, 0, 0)),
+                                     ("troca", [v, u], (2, 0, 2, 2)),
+                                     ("substituicao", [u, None, v], (3, 0, 1, 1))):
+            with self.subTest(evento=evento):
+                # Na substituição, quem estava em w passa a ocupar v.
+                serie = [(0, [u, v, w]), (100, fim), (200, fim)]
+                self.conferir(serie, 300, (0, 4, 0, 0) if concorre else ligadas, **opcoes)
+                if concorre:
+                    self.conferir_vinculos(vinculos("novo", 1, 2, 3), vinculos("ambiguo", 4, 5),
+                                           vinculos("ambiguo", 6, 7))
+                else:
+                    dupla = vinculos("continuo", 2, 3) if espelho else vinculos("continuo", 1, 2)
+                    self.conferir_vinculos(vinculos("novo", 1, 2, 3), dupla, dupla)
+                if comuns is None:
+                    comuns = self.amostras
+                self.assertEqual(self.amostras, comuns)
+        with self.subTest(unico=True):
+            self.conferir([(0, [w]), (100, [v]), (200, [v])], 300, (2, 0, 0, 0) if concorre else (1, 1, 0, 0),
+                          **opcoes)
+            if concorre:
+                self.conferir_vinculos(vinculos("novo", 1), vinculos("continuo", 1), vinculos("continuo", 1))
+            else:
+                self.conferir_vinculos(vinculos("novo", 1), vinculos("novo", 2), vinculos("continuo", 2))
+
+    def test_raio_inclusivo_para_terceiro_e_par_unico(self):
+        for altura, espelho in product((0.129999, 0.13, 0.130001), (False, True)):
+            u = caixa_subpixel(642.89, 350, 0.27, 0.065, espelho)
+            v = caixa_subpixel(643, 350, 0.27, 0.13, espelho)
+            w = caixa_subpixel(643.065, 350, altura, 0.04, espelho)
+            with self.subTest(altura=altura, espelho=espelho):
+                if altura == 0.13:
+                    self.assertEqual(abs(w["posicao"][0] - v["posicao"][0]) * 1000, w["altura"] * 250)
+                self.conferir_terceiro_no_raio(u, v, w, concorre=altura >= 0.13, espelho=espelho)
+
+    def test_raio_de_retomada_no_apoio_e_no_par_unico(self):
+        terceiro = pessoa(684.06, 350, 0.3, 0.06)
+        a = [pessoa(683.856, 350, 0.36, 0.06), pessoa(683.994, 350, 0.36, 0.12)]
+        b = [a[0], pessoa(684, 350, 0.36, 0.12)]
+        vazios = [(t, []) for t in range(100, 600, 100)]
+        for t in (600, 601):
+            with self.subTest(t=t, apoio=True):
+                serie = [(0, [None, None, terceiro])] + vazios[:3] + [(400, a), (500, a), (t, b)]
+                self.conferir(serie, 700, (0, 4, 0, 0) if t == 600 else (4, 0, 0, 0))
+                if t == 600:
+                    self.conferir_vinculos(vinculos("novo", 1), vinculos("novo", 2, 3),
+                                           vinculos("ambiguo", 4, 5), vinculos("ambiguo", 6, 7))
+                else:
+                    self.conferir_vinculos(vinculos("novo", 1), vinculos("novo", 2, 3),
+                                           vinculos("continuo", 2, 3), vinculos("continuo", 2, 3))
+            with self.subTest(t=t, unico=True):
+                serie = [(0, [terceiro])] + vazios + [(t, [b[1]])]
+                self.conferir(serie, 700, (1, 0, 0, 0) if t == 600 else (0, 1, 0, 0))
+                retorno = vinculos("retomado", 1) if t == 600 else vinculos("novo", 2)
+                self.conferir_vinculos(vinculos("novo", 1), retorno)
+                self.assertTrue(all(r["deslocamento_px"] is None for r in self.rastros))
+                antes, depois = self.mesa
+                self.assertEqual((antes["limite_fim"], depois["limite_inicio"]), ("lacuna", "lacuna"))
+
+    @unittest.skipUnless(find_spec("numpy"), "Simulação do detector requer NumPy")
+    def test_raio_avanco_e_separacao_no_tensor(self):
+        import numpy as np
+        from test_yolox import incluir, previsao
+
+        def detectar(lado, *caixas):
+            tensor = previsao()
+            for caixa in caixas:
+                incluir(tensor, *caixa)
+            return decodificar_recorte(tensor, lado)
+
+        def origem(x, distancia):
+            # Compense na origem o arredondamento do deslocamento no tensor.
+            return x + (float(np.float32(distancia)) - distancia)
+
+        for lado, x in ((54, 318.25), (19, 314.5)):
+            with self.subTest(lado=lado):
+                fixa = (x + 8, 304, 8, 32, 32)
+                a, op = detectar(lado, (x - 8, 304, 12, 32, 32), fixa)
+                b, _ = detectar(lado, (x, 312, 12, 16, 16), fixa)
+                self.conferir_veto_no_raio(a, b, **op)
+        trio, op = detectar(37, (308.25, 304, 12, 32, 32), (320.25, 304, 6, 32, 32), (328.25, 312, 3, 16, 16))
+        self.conferir_terceiro_no_raio(*trio, concorre=True, **op)
+
+        # Deslocar ora a primeira, ora a segunda caixa na ordem geométrica.
+        for (lado, x, continua), dx in product(((170, 480, False), (169, 160, True)), (-6, 7)):
+            with self.subTest(lado=lado, dx=dx):
+                fixa = (x + dx, 312, 3, 16, 16)
+                a, op = detectar(lado, (origem(x, 1.6), 304, 6, 32, 32), fixa)
+                b, _ = detectar(lado, (x + 1.6, 304, 6, 32, 32), fixa)
+                self.conferir_historias_de_distancia(a, b, 2, continua, (1, 2), **op)
+        for lado, x, continua in ((51, 448, False), (85, 128, True)):
+            with self.subTest(lado=lado):
+                a, op = detectar(lado, (origem(x, 4.8), 304, 6, 32, 32), (x + 4.8, 312, 3, 16, 16))
+                self.conferir_historias_de_distancia(a, a, 2, continua, (1, 2), **op)
 
     def test_deslocamento_de_cada_integrante_nos_dois_sentidos(self):
         for indice in (0, 1):

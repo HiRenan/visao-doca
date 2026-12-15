@@ -70,16 +70,16 @@ class Ponto:
         largura, altura = self.quadro_px
         return self.x_normalizado * largura, self.y_normalizado * altura
 
-    def distancia_para_desempate(self, outro):
-        # Converter as posições absolutas antes de subtrair pode desfazer
-        # um empate exato quando o deslocamento é menor que um pixel.
+    def distancia_px(self, outro):
+        # Na associação, escale as diferenças para preservar empates e
+        # candidatos no limite do raio mesmo abaixo de um pixel.
         largura, altura = self.quadro_px
         return hypot((self.x_normalizado - outro.x_normalizado) * largura,
                      (self.y_normalizado - outro.y_normalizado) * altura)
 
     def candidato(self, ponto):
         raio = RAIO if self.fim == ponto.pts else RAIO_RETOMADA
-        return ate_px(dist(self.xy, ponto.xy), raio * min(self.altura, ponto.altura))
+        return ate_px(self.distancia_px(ponto), raio * min(self.altura, ponto.altura))
 
 
 @dataclass(slots=True)
@@ -120,15 +120,15 @@ def pares_unicos(candidatos, usos):
 
 
 def separados(a, b):
-    return ate_px(SEPARACAO_DUPLA * min(a.altura, b.altura), dist(a.xy, b.xy))
+    return ate_px(SEPARACAO_DUPLA * min(a.altura, b.altura), a.distancia_px(b))
 
 
 def diretas_mais_curtas(a, b, p, q, candidatos):
     # As alturas de referência podem ser diferentes. Compare também em pixels
     # a maior direta com cada cruzada candidata, sem aceitar empates.
-    maior = max(a.distancia_para_desempate(p), b.distancia_para_desempate(q))
-    return not (a in candidatos[q] and ate_px(a.distancia_para_desempate(q), maior)
-                or b in candidatos[p] and ate_px(b.distancia_para_desempate(p), maior))
+    maior = max(a.distancia_px(p), b.distancia_px(q))
+    return not (a in candidatos[q] and ate_px(a.distancia_px(q), maior)
+                or b in candidatos[p] and ate_px(b.distancia_px(p), maior))
 
 
 def duplas(candidatos, usos, passo):
@@ -142,8 +142,8 @@ def duplas(candidatos, usos, passo):
         if len(destinos) != 2 or not separados(a, b) or not separados(*destinos):
             continue
         for p, q in (destinos, destinos[::-1]):
-            if (ate_px(dist(a.xy, p.xy), RAIO_DUPLA * min(a.altura, p.altura))
-                    and ate_px(dist(b.xy, q.xy), RAIO_DUPLA * min(b.altura, q.altura))
+            if (ate_px(a.distancia_px(p), RAIO_DUPLA * min(a.altura, p.altura))
+                    and ate_px(b.distancia_px(q), RAIO_DUPLA * min(b.altura, q.altura))
                     and separados(a, q) and separados(b, p)
                     and diretas_mais_curtas(a, b, p, q, candidatos)):
                 yield (a, b), (p, q)
