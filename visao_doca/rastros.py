@@ -15,6 +15,7 @@ RAIO_RETOMADA = 0.2
 PASSO_DUPLA_S = Fraction(3, 20)
 RAIO_DUPLA = 0.05
 SEPARACAO_DUPLA = 0.30
+VARIACAO_TAMANHO = 0.05
 BLOCO_S = Fraction(1, 2)
 POUCO = 0.05
 DESLOCAMENTO = 0.15
@@ -67,10 +68,23 @@ class Ponto:
         return ate_px(dist(self.xy, ponto.xy), raio * min(self.altura, ponto.altura))
 
 
+@dataclass(slots=True)
+class Dupla:
+    """Última disputa resolvida, com a ordem vista a partir deste rastro."""
+
+    pts: int
+    parceiro: str
+    ordem: tuple[int, int]
+
+
 @dataclass
 class Rastro:
     id: str
     pontos: list[Ponto] = field(default_factory=list)
+    dupla: Dupla | None = None
+
+    def confirmou_com(self, outro, pts):
+        return self.dupla is not None and self.dupla.pts == pts and self.dupla.parceiro == outro.id
 
     def resumo(self):
         passos = [dist(a.xy, b.xy) for a, b in pairwise(self.pontos) if a.fim == b.pts]
@@ -84,6 +98,11 @@ def opcoes(origens, pontos):
     candidatos = {p: [o for o in origens if o.candidato(p)] for p in pontos}
     usos = Counter(o for lista in candidatos.values() for o in lista)
     return candidatos, usos
+
+
+def pares_unicos(candidatos, usos):
+    return {p: lista[0] for p, lista in candidatos.items()
+            if len(lista) == 1 and usos[lista[0]] == 1}
 
 
 def separados(a, b):
@@ -120,8 +139,7 @@ def ordem_dimensoes(dupla):
 
 
 def combinar_ordens(anterior, atual):
-    # Uma inversão apenas veta o par proposto. Empates preservam a última ordem
-    # conhecida de cada dimensão enquanto a mesma dupla permanecer confirmada.
+    # Uma inversão apenas veta o par proposto. Um empate conserva a ordem conhecida.
     largura, altura = anterior
     nova_largura, nova_altura = atual
     if largura * nova_largura < 0 or altura * nova_altura < 0:
@@ -129,48 +147,88 @@ def combinar_ordens(anterior, atual):
     return nova_largura or largura, nova_altura or altura
 
 
-def guardar_ordem(mapa, dupla, dimensoes):
-    # A ordenação horizontal das caixas pode mudar entre dois PTS.
-    largura, altura = dimensoes
-    mapa[dupla] = dimensoes
-    mapa[dupla[::-1]] = -largura, -altura
+def ordem_anterior(a, b):
+    # Consulte só a história comum dos dois IDs. Um trecho de pares únicos pode
+    # conter empates, mas não serve de apoio temporal para uma nova disputa.
+    largura, altura = ordem_dimensoes((a.pontos[-1], b.pontos[-1]))
+    if largura and altura:
+        return largura, altura
+    fim = a.pontos[-1].fim
+    for p, q in zip(reversed(a.pontos), reversed(b.pontos)):
+        if p.pts != q.pts or p.fim != fim or q.fim != fim:
+            break
+        if a.confirmou_com(b, p.pts):
+            return largura or a.dupla.ordem[0], altura or a.dupla.ordem[1]
+        if (a.dupla and a.dupla.pts == p.pts) or (b.dupla and b.dupla.pts == p.pts):
+            # Um deles já estava em outra dupla.
+            break
+        largura = largura or ordem(p.largura, q.largura)
+        altura = altura or ordem(p.altura, q.altura)
+        if largura and altura:
+            break
+        fim = p.pts
+    return largura, altura
+
+
+def distintas(dupla):
+    # Em pelo menos um eixo, as faixas de ±5% das duas medidas não se tocam.
+    a, b = dupla
+    return any(not ate_px(abs(x - y), VARIACAO_TAMANHO * (x + y))
+               for x, y in ((a.largura, b.largura), (a.altura, b.altura)))
+
+
+def estaveis(antes, agora):
+    return all(ate_px(abs(x - y), VARIACAO_TAMANHO * min(x, y))
+               for a, b in zip(antes, agora)
+               for x, y in ((a.largura, b.largura), (a.altura, b.altura)))
 
 
 def apoio_seguinte(ausentes, pontos, seguintes, tolerancia, passo):
     if not seguintes or pontos[0].fim != seguintes[0].pts:
-        return {}
+        return {}, {}
     # Também competem os rastros sem caixa agora que podem ser retomados lá.
     retomaveis = [o for o in ausentes if seguintes[0].pts - o.fim <= tolerancia]
     candidatos, usos = opcoes(retomaveis + pontos, seguintes)
     apoio = {}
     for agora, depois in duplas(candidatos, usos, passo):
-        guardar_ordem(apoio, agora, ordem_dimensoes(depois))
-    return apoio
+        apoio[agora] = depois
+        apoio[agora[::-1]] = depois[::-1]
+    unicos = {o: p for p, o in pares_unicos(candidatos, usos).items()}
+    return apoio, unicos
 
 
-def associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo):
+def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
     # O fim do último passo sustentado é a primeira falha, se o rastro sumiu.
     disponiveis = {p: r for p, r in ativos.items() if pts - p.fim <= tolerancia}
     candidatos, usos = opcoes(disponiveis, pontos)
     # Quem disputou uma associação não pode reaparecer após o cruzamento.
     ativos = {p: r for p, r in disponiveis.items() if not usos[p]}
-    escolhidos = {p: lista[0] for p, lista in candidatos.items()
-                  if len(lista) == 1 and usos[lista[0]] == 1}
-    confirmadas = {}
+    escolhidos = pares_unicos(candidatos, usos)
     futuras = None
     for antes, agora in duplas(candidatos, usos, passo):
-        anterior = apoio.get(antes) or ordem_dimensoes(antes)
-        dimensoes = combinar_ordens(anterior, ordem_dimensoes(agora))
+        if not distintas(antes) or not distintas(agora) or not estaveis(antes, agora):
+            continue
+        a, b = (disponiveis[p] for p in antes)
+        dimensoes = combinar_ordens(ordem_anterior(a, b), ordem_dimensoes(agora))
         if dimensoes is None:
             continue
-        if antes not in apoio:
-            # A terceira posição sustenta o início, mas não entra no histórico.
-            if futuras is None:
-                futuras = apoio_seguinte(ativos, pontos, seguintes, tolerancia, passo)
-            if agora not in futuras or combinar_ordens(dimensoes, futuras[agora]) is None:
+        if futuras is None:
+            futuras, unicos = apoio_seguinte(ativos, pontos, seguintes, tolerancia, passo)
+        depois = futuras.get(agora)
+        if depois is None:
+            if not a.confirmou_com(b, antes[0].pts):
                 continue
+            # Pares únicos podem contradizer a ordem, mas não confirmar a disputa.
+            if all(p in unicos for p in agora):
+                depois = tuple(unicos[p] for p in agora)
+        elif not distintas(depois) or not estaveis(agora, depois):
+            continue
+        # Mesmo com apoio anterior, uma inversão já visível veta o passo.
+        if depois and combinar_ordens(dimensoes, ordem_dimensoes(depois)) is None:
+            continue
         escolhidos.update(zip(agora, antes))
-        guardar_ordem(confirmadas, agora, dimensoes)
+        a.dupla = Dupla(pts, b.id, dimensoes)
+        b.dupla = Dupla(pts, a.id, (-dimensoes[0], -dimensoes[1]))
 
     vinculos = []
     for ponto, origens in candidatos.items():
@@ -178,6 +236,8 @@ def associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo):
             origem = escolhidos[ponto]
             rastro = disponiveis[origem]
             motivo = "continuo" if origem.fim == pts else "retomado"
+            if motivo == "retomado":
+                rastro.dupla = None
         else:
             rastro = Rastro(f"r{len(rastros) + 1}")
             rastros.append(rastro)
@@ -185,7 +245,7 @@ def associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo):
         rastro.pontos.append(ponto)
         ativos[ponto] = rastro
         vinculos.append((rastro.id, motivo))
-    return ativos, confirmadas, iter(vinculos)
+    return ativos, iter(vinculos)
 
 
 def posicoes(observacoes):
@@ -206,14 +266,14 @@ def acompanhar(observacoes, rastros):
     maximo = intervalo_maximo(a)
     tolerancia = FALHA_S * a.escala
     passo = PASSO_DUPLA_S * a.escala
-    ativos, apoio = {}, {}
+    ativos = {}
     amostras = chain(posicoes(observacoes), [(a.fim, [], [])])
     for (pts, pessoas, pontos), (proximo, _, seguintes) in pairwise(amostras):
         lacuna = proximo - pts > maximo
         if not lacuna:
             for ponto in pontos:
                 ponto.fim = proximo
-        ativos, apoio, vinculos = associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo)
+        ativos, vinculos = associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo)
         sinais = []
         for p in pessoas:
             identificador, motivo = (None, "posicao_incerta") if p["cortada"] else next(vinculos)
@@ -228,7 +288,6 @@ def acompanhar(observacoes, rastros):
         }
         if lacuna:
             ativos.clear()
-            apoio.clear()
 
 
 def movimento(pontos, escala):
