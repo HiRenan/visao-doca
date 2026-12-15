@@ -63,17 +63,21 @@ def decidir(medidas: dict) -> Leitura:
         and quadro["cantos"] and encontro and quadro["borda_oposta_soleira"] >= 0.8
         and medidas["regioes"]["base_centro"]["contraste"] >= 10
     )
-    livre = (
+    piso_visivel = (
         min(esq["apoio_base"], direita["apoio_base"]) >= 0.75
         and min(medidas["detalhe_fundo"]) >= 0.04
     )
-    if compartimento and livre:
+    # O piso visível ainda põe em dúvida o compartimento, mesmo quando
+    # não há contornos independentes suficientes para concluir ausência.
+    if compartimento and piso_visivel:
         return Leitura("aberta", None, "Conflito entre compartimento e piso livre em perspectiva.")
     if compartimento:
         return Leitura("aberta", True, "Arestas convergentes ligadas ao contorno do compartimento.")
     if laterais == 2 or (laterais and travessas):
         return Leitura("aberta", None, "Arestas convergentes com contorno interno parcial.")
-    if livre:
+    if piso_visivel:
+        if min(medidas["detalhe_independente"]) < 0.04:
+            return Leitura("aberta", None, "Piso visível sem contornos independentes ao fundo.")
         return Leitura("aberta", False, "Piso em perspectiva até a base e detalhes ao fundo.")
     return Leitura("aberta", None, "Arestas convergentes sem contexto para avaliar veículo.")
 

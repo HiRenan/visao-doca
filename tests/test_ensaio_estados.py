@@ -45,8 +45,86 @@ class TestEntrada(unittest.TestCase):
             self.assertFalse(saida.exists())
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe")
-                     and find_spec("numpy") and find_spec("PIL"), "Requer FFmpeg, FFprobe, NumPy e Pillow")
+requer_video = unittest.skipUnless(
+    shutil.which("ffmpeg") and shutil.which("ffprobe") and find_spec("numpy") and find_spec("PIL"),
+    "Requer FFmpeg, FFprobe, NumPy e Pillow",
+)
+
+
+@requer_video
+class TestEvidencia(unittest.TestCase):
+    VAO = [[0, 0], [1, 0], [1, 1], [0, 1]]
+
+    def medir(self, imagens):
+        from cenas_docas import gravar
+
+        with tempfile.TemporaryDirectory() as pasta:
+            entrada = Path(pasta) / "controle.mp4"
+            config = Path(pasta) / "vista.json"
+            saida = Path(pasta) / "saida.jsonl"
+            dados = json.loads(EXEMPLO.read_bytes())
+            vista = dados["calibracao"]["cam-1"]
+            vista["area_util"] = [0, 0, 1, 1]
+            vista["docas"]["d1"]["vao"] = self.VAO
+            config.write_text(json.dumps(dados), encoding="utf-8")
+            gravar(entrada, imagens)
+            resposta = executar(entrada, "--camera", "cam-1", "--config", config, "--saida", saida)
+            self.assertEqual(resposta.returncode, 0, resposta.stderr)
+            meta, *quadros, resumo = map(json.loads, saida.read_bytes().splitlines())
+        duracao = len(imagens) * 3000
+        self.assertEqual(meta["metadados"]["duracao_pts"], duracao)
+        self.assertEqual([q["pts"] for q in quadros], list(range(0, duracao, 3000)))
+        self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
+        return [q["docas"]["d1"]["candidato"] for q in quadros], resumo
+
+    def test_uma_transicao_na_fronteira_nao_fecha_o_painel(self):
+        from PIL import Image, ImageDraw
+
+        imagens = []
+        for altura in (83, 84, 85, 86):
+            imagem = Image.new("RGB", (640, 400), (144,) * 3)
+            for y, tom in ((13, 55), (31, 180), (altura, 85)):
+                ImageDraw.Draw(imagem).rectangle((0, 4 * y, 639, 399), fill=(tom,) * 3)
+            imagens.extend([imagem] * 10)
+        candidatos, resumo = self.medir(imagens)
+        self.assertEqual(resumo["estado_pts"]["fechada"], 0)
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], 120000)
+        self.assertTrue(all(q["porta"] == "inconclusiva" for q in candidatos))
+        self.assertTrue(all(t["confirmacao_porta_pts"] is None for t in resumo["intervalos"]))
+
+    def test_silhueta_e_transicao_isolada_preservam_abertura_sem_confirmar_veiculo(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        fundo = cena("duvida", (640, 400), self.VAO)
+        passagem = []
+        for x in range(-12, 13, 4):
+            quadro = fundo.copy()
+            d = ImageDraw.Draw(quadro)
+            d.ellipse((270 + x, 34, 370 + x, 100), fill=(77,) * 3)
+            d.rectangle((192 + x, 96, 448 + x, 184), fill=(59,) * 3)
+            d.rectangle((259 + x, 184, 381 + x, 290), fill=(59,) * 3)
+            for perna in (259, 333):
+                d.rectangle((perna + x, 290, perna + x + 48, 394), fill=(42,) * 3)
+            passagem.append(quadro)
+        faixa = fundo.copy()
+        ImageDraw.Draw(faixa).rectangle((0, 0, 639, 115), fill=(65,) * 3)
+        imagens = [fundo] * 10 + passagem + [fundo] * 10 + [faixa] * 10 + [fundo] * 10
+        candidatos, resumo = self.medir(imagens)
+        self.assertEqual(resumo["estado_pts"]["aberta_sem_veiculo"], 0)
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], 141000)
+        for item in candidatos + resumo["intervalos"]:
+            self.assertEqual(item["porta"], "aberta")
+            self.assertIsNone(item["veiculo"])
+        for i in (10, 27):
+            self.assertIn("contornos independentes", candidatos[i]["motivo"])
+        for trecho in resumo["intervalos"]:
+            self.assertEqual(trecho["inicio_porta_pts"], 0)
+            self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
+            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
+
+@requer_video
 class TestEnsaio(unittest.TestCase):
     def setUp(self):
         from cenas_docas import duas_docas

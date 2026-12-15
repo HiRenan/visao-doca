@@ -14,7 +14,7 @@ CENAS = (
 )
 
 
-def desenhar(tipo):
+def desenhar(tipo, piso=(70, 64, 58)):
     # Desenhar em uma vista frontal e projetar a imagem inteira no quadrilátero.
     imagem = Image.new("RGB", (300, 300), (83, 96, 100))
     d = ImageDraw.Draw(imagem)
@@ -39,7 +39,7 @@ def desenhar(tipo):
         d.rectangle((47, 49, 254, 253), (155, 167, 179))
         if tipo != "moldura":
             d.rectangle((95, 90, 197, 151), (112, 78, 60) if corredor else (85, 95, 95))
-            d.polygon([(95, 151), (197, 151), (254, 253), (47, 253)], (70, 64, 58))
+            d.polygon([(95, 151), (197, 151), (254, 253), (47, 253)], piso)
         if corredor:
             d.line((47, 49, 95, 90), (87, 60, 50), 5)
             d.line((254, 49, 197, 90), (87, 60, 50), 5)
@@ -50,6 +50,17 @@ def desenhar(tipo):
 
 
 def reserva(entrada, config):
+    projetar(entrada, config, (desenhar(tipo) for tipo in CENAS))
+
+
+def corredor(entrada, config):
+    """Mude apenas o piso do corredor no segundo central."""
+    original = desenhar("corredor_com_degrau")
+    claro = desenhar("corredor_com_degrau", piso=(94, 88, 82))
+    projetar(entrada, config, (original, claro, original))
+
+
+def projetar(entrada, config, imagens):
     vao = [[0.15, 0.16], [0.79, 0.08], [0.83, 0.86], [0.14, 0.92]]
     doca = {
         "vao": vao,
@@ -70,8 +81,8 @@ def reserva(entrada, config):
         sistema.append([0, 0, 0, x, y, 1, -x * v, -y * v])
     coeficientes = np.linalg.solve(sistema, np.ravel(alvos))
     quadros = []
-    for tipo in CENAS:
-        quadro = desenhar(tipo).transform(
+    for imagem in imagens:
+        quadro = imagem.transform(
             tamanho, Image.Transform.PERSPECTIVE, coeficientes, Image.Resampling.BILINEAR,
             fillcolor=(109, 115, 90),
         )

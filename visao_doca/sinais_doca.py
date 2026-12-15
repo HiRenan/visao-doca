@@ -53,7 +53,7 @@ class Grade:
             "esquerda": obliqua(inclinadas & (gx * gy > 0)),
             "direita": obliqua(inclinadas & (gx * gy < 0), direita=True),
             "contorno": contorno(horizontais, verticais, gy),
-            "detalhe_fundo": [float(p.mean()) for p in np.array_split(bordas[10:50, 3:97], 3, axis=1)],
+            **detalhes_fundo(bordas[:, 3:97]),
         })
         return medidas
 
@@ -85,15 +85,52 @@ def alargar(mascara):
 def painel(horizontais):
     apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
     continuo = (apoio[0] >= 0.75) & (apoio[1] >= 0.85) & (apoio[2] >= 0.75)
+    # O gradiente e a tolerância podem espalhar uma transição pelos dois
+    # recortes. Atribua a cada faixa contínua uma única linha central.
+    limites = np.flatnonzero(np.diff(continuo, prepend=False, append=False))
+    centros = ((limites[::2] + limites[1::2] - 1) // 2).tolist()
     juntas = []
-    for y in range(8, 84):
-        if continuo[y] and not continuo[y - 1] and (not juntas or y - juntas[-1] >= 7):
+    for y in centros:
+        if 8 <= y <= 83 and (not juntas or y - juntas[-1] >= 7):
             juntas.append(y)
     return {
         "juntas_y": juntas,
         "apoio_maximo": apoio[:, 8:84].max(axis=1).tolist(),
         "apoio_base": apoio[:, 85:97].max(axis=1).tolist(),
-        "base_continua": bool(continuo[85:97].any()),
+        "base_continua": any(85 <= y < 97 for y in centros),
+    }
+
+
+def detalhes_fundo(bordas):
+    # Uma silhueta pode ocupar os três terços. Cada contorno conectado
+    # contribui apenas com os pontos do terço em que tem maior presença.
+    tercos = np.array_split(bordas[10:50], 3, axis=1)
+    independentes = [0, 0, 0]
+    largura = bordas.shape[1]
+    passo = largura + 2
+    # Siga os oito vizinhos no vão inteiro para não partir um contorno ao
+    # recortar o fundo. A margem impede ligar a última coluna à primeira.
+    pontos = set(np.flatnonzero(np.pad(bordas, 1)).tolist())
+    vizinhos = (-passo - 1, -passo, -passo + 1, -1, 1, passo - 1, passo, passo + 1)
+    while pontos:
+        pilha = [pontos.pop()]
+        contagem = [0, 0, 0]
+        while pilha:
+            ponto = pilha.pop()
+            y, x = divmod(ponto, passo)
+            if 10 <= y - 1 < 50:
+                contagem[3 * (x - 1) // largura] += 1
+            for deslocamento in vizinhos:
+                vizinho = ponto + deslocamento
+                if vizinho in pontos:
+                    pontos.remove(vizinho)
+                    pilha.append(vizinho)
+        maior = max(contagem)
+        if contagem.count(maior) == 1:
+            independentes[contagem.index(maior)] += maior
+    return {
+        "detalhe_fundo": [float(parte.mean()) for parte in tercos],
+        "detalhe_independente": [n / parte.size for n, parte in zip(independentes, tercos)],
     }
 
 

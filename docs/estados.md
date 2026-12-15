@@ -4,7 +4,7 @@ O módulo experimental `visao_doca.estados` mede a estrutura visível no vão de
 
 O ensaio não avalia transferência, pessoas ou alertas. Um compartimento visível pode estar parado. O vídeo com relógio e o JSON 1.0 de `processar` e o JSONL de pessoas de `observar` permanecem independentes.
 
-## Reproduzir os dois exemplos
+## Reproduzir os exemplos e o contraexemplo do corredor
 
 Use o [ambiente do projeto](../README.md#verificar-o-ambiente), o FFmpeg com os filtros descritos em [observações locais](observacoes.md) e NumPy. Pillow só é necessário aqui para desenhar os exemplos. O ensaio dispensa modelos e ONNX Runtime. As versões usadas foram Python 3.13.5, FFmpeg e FFprobe 8.0.1, NumPy 2.2.1 e Pillow 11.3.0. A ajuda funciona só com a biblioteca padrão.
 
@@ -15,13 +15,25 @@ python -m visao_doca.estados --help
 $pasta = Join-Path ([IO.Path]::GetTempPath()) ("ensaio docas " + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $pasta | Out-Null
 python -c "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; from cenas_docas import duas_docas; from reserva_docas import reserva; p = Path(sys.argv[1]); duas_docas(p/'duas.mp4', p/'duas.json'); reserva(p/'reserva.mp4', p/'reserva.json')" "$pasta"
+python -c "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; from reserva_docas import corredor; p = Path(sys.argv[1]); corredor(p/'corredor.mp4', p/'corredor.json')" "$pasta"
 python -m visao_doca.estados "$pasta/duas.mp4" --camera ensaio --config "$pasta/duas.json" --saida "$pasta/duas.jsonl"
 python -m visao_doca.estados "$pasta/reserva.mp4" --camera vista --config "$pasta/reserva.json" --saida "$pasta/reserva.jsonl"
+python -m visao_doca.estados "$pasta/corredor.mp4" --camera vista --config "$pasta/corredor.json" --saida "$pasta/corredor.jsonl"
 $linhas = Get-Content -LiteralPath "$pasta/duas.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
+$reserva = Get-Content -LiteralPath "$pasta/reserva.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
+$corredor = Get-Content -LiteralPath "$pasta/corredor.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
 $linhas[-2].intervalos | Format-Table inicio_s, fim_s, porta, veiculo, confirmacao_porta_s, confirmacao_veiculo_s
 $linhas[-1].estado_pts | Format-List
 ($linhas | Where-Object { $_.tempo_s -eq 2.6 }).docas.A | ConvertTo-Json -Depth 8
-Get-Content -LiteralPath "$pasta/reserva.jsonl" -Tail 1 -Encoding UTF8 | ConvertFrom-Json | Select-Object -ExpandProperty estado_s | Format-List
+$reserva[-1].estado_s | Format-List
+$corredor[-1].intervalos | Format-Table inicio_s, fim_s, porta, veiculo, confirmacao_veiculo_s
+[pscustomobject]@{
+    Veiculo_2_6s = ($linhas | Where-Object { $_.tempo_s -eq 2.6 }).docas.A.medidas.contorno.borda_oposta_soleira
+    Bau_2s = ($reserva | Where-Object { $_.tempo_s -eq 2 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Original_0s = ($corredor | Where-Object { $_.tempo_s -eq 0 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Claro_1s = ($corredor | Where-Object { $_.tempo_s -eq 1 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Original_2s = ($corredor | Where-Object { $_.tempo_s -eq 2 }).docas.D.medidas.contorno.borda_oposta_soleira
+} | Format-List
 python -m unittest discover -s tests -p "*estados.py" -v
 ```
 
@@ -40,7 +52,22 @@ Na doca A, a passagem entre 1,7 e 1,9 s encobre uma aresta. A abertura volta a s
 
 ### O que conferir no exemplo de reserva
 
-As nove cenas duram 1 s cada e usam outra projeção, espaçamento, cores e resolução. Ficaram separadas dos ajustes. Na execução local, o painel e o pátio livre ocuparam 1 s cada. Nos 7 s inconclusivos, ainda se observou abertura no baú, no baú com a lateral coberta, no piso sem contexto e no corredor com degrau. A porta ficou inconclusiva no painel obstruído, na moldura sem profundidade e no reflexo. O baú completo foi uma perda. O apoio da segunda borda da soleira atingiu apenas 12,8% no primeiro quadro desse trecho. Esses controles não medem desempenho em gravações reais.
+As nove cenas duram 1 s cada e usam outra projeção, espaçamento, cores e resolução. Ficaram separadas dos ajustes. O painel ocupou 1 s de porta fechada. Dos **8 s inconclusivos**, 5 s ainda tiveram abertura visível com veículo incerto. São o pátio, o baú, o baú com a lateral coberta, o piso sem contexto e o corredor com degrau. A porta ficou inconclusiva no painel obstruído, na moldura sem profundidade e no reflexo.
+
+O baú completo continuou sem confirmação. Perdeu-se também 1 s de pátio livre ao exigir contornos independentes. As bordas se unem nessa projeção. No primeiro quadro do pátio, o detalhe independente foi de 27,9%, 1,9% e 0% nos três terços. O pátio detalhado da doca A no primeiro exemplo manteve a leitura de abertura sem veículo.
+
+### Quando o corredor parece um compartimento
+
+No vídeo de 3 s, apenas o piso do corredor muda no segundo central, de RGB (70, 64, 58) para (94, 88, 82). O vão permanece aberto. Com o piso original, o veículo fica incerto. **Com o piso claro há 1 s de falsa presença de veículo**, desde 1 s com confirmação em 1,5 s. Os comandos acima mostram os intervalos e o apoio da segunda borda da soleira no primeiro quadro de cada trecho.
+
+| Cena | Instante | Apoio | Leitura de veículo |
+| --- | ---: | ---: | --- |
+| Compartimento da doca A | 2,6 s | 89,5% | Presente |
+| Baú da reserva | 2 s | 12,8% | Incerto |
+| Corredor original | 0 e 2 s | 2,6% | Incerto |
+| Corredor mais claro | 1 s | 89,7% | Presente por engano |
+
+O baú e o corredor têm laterais, travessas, cantos e arestas de piso compatíveis com um compartimento. O contraste do degrau altera o apoio da segunda borda e pode fazê-lo ultrapassar os 80% da regra. Os demais sinais medidos nesses casos não distinguem de forma confiável um degrau fixo de uma soleira de veículo. Essa distinção precisa de contexto da câmera e conferência com uma referência independente. Os controles sintéticos não medem desempenho em gravações reais.
 
 ## Ler o diagnóstico
 
@@ -60,10 +87,14 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 | --- | --- |
 | Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
 | Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
-| Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, distribuídas nas duas metades com extensão de pelo menos 35. Cada uma e o fechamento na base precisam de apoio de 75% em cada lateral e 85% no centro. |
+| Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, distribuídas nas duas metades com extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
 | Abertura | Duas arestas de piso que convergem para o fundo, entre as linhas 56 e 82, com inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% e separação de pelo menos 40 na linha 82. Juntas de painel simultâneas tornam a porta inconclusiva. |
 | Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
-| Piso livre | Apoio ≥ 75% na extensão das duas arestas até a base e ≥ 4% de detalhe em cada terço do fundo. Duas laterais, ou uma lateral com travessa, impedem concluir ausência de veículo. |
+| Piso livre | Apoio ≥ 75% na extensão das duas arestas até a base e ≥ 4% de detalhe independente em cada terço do fundo. Duas laterais, ou uma lateral com travessa, impedem concluir ausência de veículo. |
+
+Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela linha central, arredondada para baixo. Um centro na linha 84 fica fora das duas regiões. O apoio bruto na base pode ser alto mesmo sem uma faixa própria de fechamento. Uma pequena mudança de projeção perto desse limite pode deixar um painel completo inconclusivo.
+
+Nas linhas 10 a 49, `detalhe_fundo` mede a fração de bordas em cada terço. Com as duas arestas até a base, 4% por terço já sinalizam conflito se também houver evidência de compartimento. Para concluir que o espaço está livre, `detalhe_independente` conta cada contorno conectado em um único terço. A busca percorre os oito vizinhos no vão interno inteiro, inclusive fora das linhas de medição. Só contam os pontos do terço com mais pontos daquele contorno na região medida. Empates ficam de fora. Assim, uma silhueta conectada ou uma faixa isolada não preenche os três terços. Bordas fragmentadas ainda podem simular detalhes separados.
 
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
 
@@ -73,7 +104,8 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 | Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
 | --- | --- | ---: | ---: | ---: |
-| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,88 s | 0,34 s | 115 060 bytes |
-| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,97 s | 0,47 s | 152 962 bytes |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,58 s | 0,38 s | 119 395 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,70 s | 0,56 s | 159 066 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,46 s | 0,28 s | 55 103 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

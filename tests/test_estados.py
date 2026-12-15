@@ -113,6 +113,82 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_contornos_ligados_fora_do_fundo_nao_sao_independentes(self):
+        import numpy as np
+        from visao_doca.sinais_doca import detalhes_fundo
+
+        bordas = np.zeros((100, 94), dtype=bool)
+        for x in (10, 40, 70):
+            bordas[12:55, x:x + 2] = True
+        separados = detalhes_fundo(bordas)
+        self.assertEqual(separados["detalhe_fundo"], separados["detalhe_independente"])
+        # Uma ponte acima do piso une as três partes, inclusive pelas diagonais.
+        bordas[55, 12:70] = True
+        unidos = detalhes_fundo(bordas)
+        self.assertEqual(unidos["detalhe_fundo"], separados["detalhe_fundo"])
+        self.assertEqual(unidos["detalhe_independente"], [0, 0, 0])
+
+    def test_juntas_e_base_precisam_de_sinais_distintos(self):
+        from PIL import Image, ImageDraw
+        from cenas_docas import INCLINADO, RETO
+
+        def painel(vao, juntas, base):
+            imagem = Image.new("RGB", (400, 300), (145,) * 3)
+            a, b, c, d = vao
+
+            def ponto(p, q, y):
+                return tuple(round(dim * (v + (w - v) * y / 100))
+                             for dim, v, w in zip(imagem.size, p, q))
+
+            def faixa(inicio, fim, tom):
+                vertices = [ponto(a, d, inicio), ponto(b, c, inicio),
+                            ponto(b, c, fim), ponto(a, d, fim)]
+                ImageDraw.Draw(imagem).polygon(vertices, fill=(tom,) * 3)
+
+            for y in juntas:
+                faixa(y, y + 2, 58)
+            if base is not None:
+                faixa(base, 100, 88)
+            return analisar(imagem, vao)
+
+        for vao in (RETO, INCLINADO):
+            for base in (None, 83, 84, 85, 86, 91):
+                with self.subTest(vao=vao, base=base):
+                    leitura, medidas = painel(vao, (16, 34), base)
+                    self.assertEqual(leitura.porta, "inconclusiva")
+                    sinais = medidas["painel"]
+                    self.assertLessEqual(len(sinais["juntas_y"]) + sinais["base_continua"], 3)
+            for base in (None, 90, 91, 92):
+                with self.subTest(vao=vao, base_independente=base):
+                    leitura, _ = painel(vao, (16, 34, 61, 82), base)
+                    self.assertEqual(leitura.porta, "fechada" if base else "inconclusiva")
+
+    def test_objeto_isolado_sobre_fundo_liso_nao_comprova_patio_livre(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, cena
+
+        faixa = Faixa(1000, 0, list(range(0, 700, 100)), 700)
+        for forma in ("oval", "caixa", "silhueta com braços afastados", "silhueta deslocada"):
+            with self.subTest(forma=forma):
+                imagem = cena("duvida")
+                desenho = ImageDraw.Draw(imagem)
+                cor = (64,) * 3
+                if forma == "oval":
+                    desenho.ellipse((84, 65, 312, 137), fill=cor)
+                elif forma == "caixa":
+                    desenho.rectangle((84, 65, 312, 137), fill=cor)
+                else:
+                    x, largura = (20, 30) if forma == "silhueta deslocada" else (0, 20)
+                    desenho.ellipse((171 + x, 40, 219 + x, 83), fill=cor)
+                    desenho.rectangle((156 + x, 81, 235 + x, 154), fill=cor)
+                    desenho.line([(91 + x, 145), (122 + x, 96), (164 + x, 87)], fill=cor, width=largura)
+                    desenho.line([(302 + x, 145), (270 + x, 96), (228 + x, 87)], fill=cor, width=largura)
+                leitura, _ = analisar(imagem, RETO)
+                resumo = resumir(faixa, [leitura] * 7)
+                self.assertEqual(leitura[:2], ("aberta", None))
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 700)
+                self.assertEqual(resumo["intervalos"][0]["confirmacao_porta_pts"], 500)
+
     def test_estados_e_contraexemplos(self):
         from cenas_docas import INCLINADO, RETO, cena
 
