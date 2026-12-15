@@ -73,7 +73,15 @@ Se o fim explícito e o último PTS coincidirem nos segundos publicados, a linha
 
 O ponto médio inferior da caixa aproxima os pés. Uma caixa cortada recebe `posicao_incerta`, ID nulo e apenas zonas candidatas. Mesmo em uma caixa inteira, o móvel ou outra pessoa pode esconder o piso. O JSONL não informa se os pés ou o piso estão visíveis. O escore do detector não mede a certeza do vínculo.
 
-O ensaio ordena as caixas pela geometria. Busca correspondências a até metade da menor altura das duas caixas, em pixels do quadro original. Só aceita um par único nos dois sentidos. Uma disputa encerra os vínculos envolvidos e cria novos IDs com motivo `ambiguo`. Os demais vínculos distinguem `novo`, `continuo` e `retomado`. Quando uma detecção some sem disputa, o ID pode voltar por até 0,5 s desde a primeira falha, a até 20% da menor altura. A falha não acrescenta presença ou distância.
+O ensaio ordena as caixas pela geometria. Busca correspondências a até metade da menor altura das duas caixas, em pixels do quadro original. Uma caixa sem candidato inicia um rastro `novo`. Um par único nos dois sentidos mantém o vínculo `continuo` em amostras consecutivas. Quando uma detecção some sem disputa, o ID pode voltar como `retomado` por até 0,5 s desde a primeira falha, a até 20% da menor altura. A falha não acrescenta presença ou distância.
+
+Uma disputa encerra os vínculos envolvidos e cria novos IDs com motivo `ambiguo`, com uma exceção para duas trajetórias próximas. Para manter **os dois** vínculos como `continuo`, o ensaio exige as condições abaixo.
+
+1. Os mesmos dois rastros disputam apenas as mesmas duas caixas inteiras. As quatro ligações são candidatas antes de qualquer atribuição. Uma terceira opção, inclusive uma possível retomada, impede o desempate.
+2. A dupla é separável em dois passos consecutivos, cada um de até 0,15 s pelos PTS. Em cada passo, o ponto inferior de cada caixa se desloca até 5% da menor altura do respectivo par de caixas. As duas alternativas cruzadas e a distância entre as pessoas em cada instante atingem pelo menos 30% da menor altura em cada comparação.
+3. A ordem das larguras e a das alturas se mantêm. Uma inversão em qualquer dimensão veta os dois vínculos. Um empate, inclusive por arredondamento, preserva a última ordem conhecida daquela dimensão enquanto a mesma dupla continuar ligada. Tamanho nunca determina a quem atribuir um ID.
+
+No começo da sequência, a próxima amostra já lida pode sustentar o primeiro passo. Depois, o passo anterior confirmado serve de apoio. Duas observações isoladas são insuficientes. Perda de uma das posições, caixa cortada, mudança de parceiro, retomada ou lacuna interrompem esse histórico. As regras usam o intervalo observado, mesmo quando difere da frequência nominal. A 2 Hz regulares, as disputas continuam abrindo novos IDs. Os limiares são hipóteses do ensaio.
 
 O percurso soma as distâncias euclidianas entre pontos consecutivos válidos do rastro, inclusive fora das zonas. Fica nulo sem nenhum par. Uma ida e volta soma os dois caminhos. Oscilações da caixa aumentam o percurso mesmo com a pessoa parada. A perspectiva e a resolução impedem interpretar pixels como distância física.
 
@@ -92,16 +100,40 @@ Dentro da visita, cada bloco compara as posições à inicial até alcançar 0,5
 
 O cruzamento mostra o custo de separar vínculos ambíguos. A troca completa mostra o limite da geometria quando não há uma posição intermediária. Os controles de trajetória partem de caixas sintéticas conhecidas. O teste adicional com o modelo local em um MP4 sintético confere a leitura do produtor. A acurácia visual em câmera continua pendente.
 
+### Duas pessoas próximas
+
+Para repetir os controles, execute `python -S -m unittest discover -s tests -p "test_presencas_duplas.py" -v`. Os rótulos das pessoas ficam no teste. O consumidor recebe apenas as caixas, inclusive em ordem invertida. Cada célula de resultado traz **ligações corretas / quebras / ligações falsas / trocas de ID**. Uma quebra inicia outro ID para uma pessoa já vista. Uma ligação falsa reutiliza o ID de outra pessoa. Conta também como troca quando a pessoa que o recebeu já tinha outro ID.
+
+| Série sintética | Apenas pares únicos | Com a exceção para duplas |
+| --- | ---: | ---: |
+| Paradas ou caminhando lado a lado a 10 px/s por 2,5 s, 2 Hz, por série | 0 / 8 / 0 / 0 | 0 / 8 / 0 / 0 |
+| Mesmas trajetórias a 10 Hz, por série | 0 / 48 / 0 / 0 | 48 / 0 / 0 / 0 |
+| Caminhada diagonal a 10 Hz com alturas de 140 e 160 px | 0 / 14 / 0 / 0 | 14 / 0 / 0 / 0 |
+| Aproximação e cruzamento em quatro amostras, 2 ou 10 Hz | 0 / 6 / 0 / 0 | 0 / 6 / 0 / 0 |
+| Duas pessoas disputam uma única caixa e voltam a aparecer, 2 ou 10 Hz | 0 / 3 / 0 / 0 | 0 / 3 / 0 / 0 |
+| Troca próxima entre só duas leituras, 2 ou 10 Hz | 0 / 2 / 0 / 0 | 0 / 2 / 0 / 0 |
+| Troca na terceira leitura a 10 Hz, larguras distintas de 32 e 33 px | 0 / 4 / 0 / 0 | 0 / 4 / 0 / 0 |
+| Troca na terceira leitura a 10 Hz, caixas iguais às de duas pessoas paradas | 0 / 4 / 0 / 0 | 2 / 0 / 2 / 2 |
+| Troca oculta durante empate, inversão de tamanho visível só na quarta leitura | 0 / 6 / 0 / 0 | 2 / 2 / 2 / 2 |
+| Troca distante em meio segundo, separação de 260 px | 0 / 0 / 2 / 2 | 0 / 0 / 2 / 2 |
+
+Nas quatro séries de 2,5 s, as caixas medem 32 × 100 px e começam separadas por 37 px. A mesa teve 2,5 s de ocupação e 5 s individuais em todas. A 10 Hz, os 50 rastros passaram a dois. A 2 Hz, permaneceram dez.
+
+**Tempos corretos podem coexistir com trocas de ID.** Uma troca inteira entre leituras pode reproduzir exatamente a geometria da imobilidade, mesmo com três observações a 10 Hz. Na troca próxima em meio segundo, a caixa na mesma posição tem IoU de 1 com a anterior, embora pertença à outra pessoa. Se a inversão só surgir mais tarde, a quebra nesse instante não corrige as ligações passadas.
+
+O veto por tamanho também fragmenta visitas. Em cinco amostras a 10 Hz, alternar larguras de 32 e 33 px entre duas pessoas paradas causou oito quebras. Desativar apenas o veto nesse ensaio recuperou as oito ligações, mas também produziu duas ligações falsas no controle de troca com essas larguras.
+
 ### Custo local
 
-Medianas de três execuções no Windows com Python 3.13.5 e `-S`, incluindo validação, medição e gravação. Excluem importações e geração do arquivo. Cada série contém 3 600 amostras de duas pessoas paradas na mesa nas posições horizontais 620 e 880 px do exemplo, durante todo o trecho.
+Medianas de 11 execuções por versão no Windows com Python 3.13.5 e `-S`, alternando as versões após aquecimento. A seta indica a mudança da base de pares únicos para o ensaio com duplas. O tempo inclui validação do mesmo JSONL de entrada, medição e gravação do diagnóstico. Exclui importações, síntese e inferência. São 3 600 amostras por série com duas pessoas paradas, caixas de 32 × 100 px e pés em y = 350 px.
 
-| Amostragem | Duração | Tempo decorrido | CPU do Python | Saída |
+| Posições horizontais | Amostragem | Tempo decorrido (s) | CPU do Python (s) | Saída (bytes) |
 | --- | ---: | ---: | ---: | ---: |
-| 2 Hz | 1 800 s | 0,386 s | 0,391 s | 5 328 259 bytes |
-| 10 Hz | 360 s | 0,351 s | 0,328 s | 2 381 625 bytes |
+| 700 e 737 px | 2 Hz | 0,580 → 0,600 | 0,563 → 0,609 | 8 697 635 → 8 697 635 |
+| 700 e 737 px | 10 Hz | 0,578 → 0,389 | 0,578 → 0,391 | 8 610 673 → 2 389 477 |
+| 620 e 880 px | 10 Hz | 0,341 → 0,358 | 0,328 → 0,359 | 2 378 745 → 2 378 745 |
 
-A resolução do relógio de CPU limita a comparação de tempos curtos. O arquivo cresce com as amostras e os blocos de movimento. A memória cresce com as posições dos rastros. Com limite de IoU abaixo de 1 e `n` caixas por amostra, a validação verifica até `n × (n − 1) / 2` pares.
+Na dupla próxima a 10 Hz, reduzir a fragmentação diminuiu a quantidade de registros gravados. Nos outros dois controles, a CPU aumentou de 8% a 10%. A resolução do relógio de CPU limita a comparação de tempos curtos. A memória cresce com as posições dos rastros. Com limite de IoU abaixo de 1 e `n` caixas por amostra, a validação verifica até `n × (n − 1) / 2` pares.
 
 ### Conferência futura em câmera
 

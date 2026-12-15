@@ -25,9 +25,9 @@ DOCA = {
 VERSOES = dict.fromkeys(("numpy", "onnxruntime", "ffmpeg", "ffprobe"), "sintetica")
 
 
-def pessoa(x, y=350, altura=200):
-    """Centro inferior e altura em pixels, com largura fixa de 60 px."""
-    caixa = [(x - 30) / 1000, (y - altura) / 500, (x + 30) / 1000, y / 500]
+def pessoa(x, y=350, altura=200, largura=60):
+    """Centro inferior, altura e largura em pixels."""
+    caixa = [(x - largura / 2) / 1000, (y - altura) / 500, (x + largura / 2) / 1000, y / 500]
     return {
         "caixa": caixa, "posicao": [(caixa[0] + caixa[2]) / 2, caixa[3]],
         "altura": caixa[3] - caixa[1], "cortada": 0 in caixa or 1 in caixa,

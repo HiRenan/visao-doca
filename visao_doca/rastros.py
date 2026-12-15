@@ -1,6 +1,6 @@
 """Associação geométrica e intervalos de presença nas zonas físicas calibradas."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import chain, pairwise
@@ -12,6 +12,9 @@ from .geometria import ZONAS, dentro
 FALHA_S = Fraction(1, 2)
 RAIO = 0.5
 RAIO_RETOMADA = 0.2
+PASSO_DUPLA_S = Fraction(3, 20)
+RAIO_DUPLA = 0.05
+SEPARACAO_DUPLA = 0.30
 BLOCO_S = Fraction(1, 2)
 POUCO = 0.05
 DESLOCAMENTO = 0.15
@@ -49,24 +52,25 @@ def intervalo(inicio, fim, escala):
     }
 
 
-@dataclass(slots=True)
+# Cada detecção é distinta, mesmo quando o produtor admite caixas iguais.
+@dataclass(slots=True, eq=False)
 class Ponto:
     pts: int
     fim: int | Fraction
     xy: tuple[float, float]
     altura: float
+    largura: float
     zonas: set[tuple[str, str]]
+
+    def candidato(self, ponto):
+        raio = RAIO if self.fim == ponto.pts else RAIO_RETOMADA
+        return ate_px(dist(self.xy, ponto.xy), raio * min(self.altura, ponto.altura))
 
 
 @dataclass
 class Rastro:
     id: str
     pontos: list[Ponto] = field(default_factory=list)
-
-    def candidato(self, ponto):
-        ultimo = self.pontos[-1]
-        raio = RAIO if ultimo.fim == ponto.pts else RAIO_RETOMADA
-        return ate_px(dist(ultimo.xy, ponto.xy), raio * min(ultimo.altura, ponto.altura))
 
     def resumo(self):
         passos = [dist(a.xy, b.xy) for a, b in pairwise(self.pontos) if a.fim == b.pts]
@@ -76,45 +80,140 @@ class Rastro:
         }
 
 
-def associar(ativos, rastros, pts, pontos, tolerancia):
+def opcoes(origens, pontos):
+    candidatos = {p: [o for o in origens if o.candidato(p)] for p in pontos}
+    usos = Counter(o for lista in candidatos.values() for o in lista)
+    return candidatos, usos
+
+
+def separados(a, b):
+    return ate_px(SEPARACAO_DUPLA * min(a.altura, b.altura), dist(a.xy, b.xy))
+
+
+def duplas(candidatos, usos, passo):
+    """Duas origens e dois destinos exclusivos, com ambas as alternativas distantes."""
+    grupos = defaultdict(list)
+    for p, origens in candidatos.items():
+        if len(origens) == 2 and all(usos[o] == 2 and o.fim == p.pts and p.pts - o.pts <= passo
+                                    for o in origens):
+            grupos[tuple(origens)].append(p)
+    for (a, b), destinos in grupos.items():
+        if len(destinos) != 2 or not separados(a, b) or not separados(*destinos):
+            continue
+        for p, q in (destinos, destinos[::-1]):
+            if (ate_px(dist(a.xy, p.xy), RAIO_DUPLA * min(a.altura, p.altura))
+                    and ate_px(dist(b.xy, q.xy), RAIO_DUPLA * min(b.altura, q.altura))
+                    and separados(a, q) and separados(b, p)):
+                yield (a, b), (p, q)
+                break
+
+
+def ordem(x, y):
+    if isclose(x, y, rel_tol=1e-12):
+        return 0
+    return 1 if x > y else -1
+
+
+def ordem_dimensoes(dupla):
+    a, b = dupla
+    return ordem(a.largura, b.largura), ordem(a.altura, b.altura)
+
+
+def combinar_ordens(anterior, atual):
+    # Uma inversão apenas veta o par proposto. Empates preservam a última ordem
+    # conhecida de cada dimensão enquanto a mesma dupla permanecer confirmada.
+    largura, altura = anterior
+    nova_largura, nova_altura = atual
+    if largura * nova_largura < 0 or altura * nova_altura < 0:
+        return None
+    return nova_largura or largura, nova_altura or altura
+
+
+def guardar_ordem(mapa, dupla, dimensoes):
+    # A ordenação horizontal das caixas pode mudar entre dois PTS.
+    largura, altura = dimensoes
+    mapa[dupla] = dimensoes
+    mapa[dupla[::-1]] = -largura, -altura
+
+
+def apoio_seguinte(ausentes, pontos, seguintes, tolerancia, passo):
+    if not seguintes or pontos[0].fim != seguintes[0].pts:
+        return {}
+    # Também competem os rastros sem caixa agora que podem ser retomados lá.
+    retomaveis = [o for o in ausentes if seguintes[0].pts - o.fim <= tolerancia]
+    candidatos, usos = opcoes(retomaveis + pontos, seguintes)
+    apoio = {}
+    for agora, depois in duplas(candidatos, usos, passo):
+        guardar_ordem(apoio, agora, ordem_dimensoes(depois))
+    return apoio
+
+
+def associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo):
     # O fim do último passo sustentado é a primeira falha, se o rastro sumiu.
-    disponiveis = [r for r in ativos if pts - r.pontos[-1].fim <= tolerancia]
-    candidatos = [[r for r in disponiveis if r.candidato(p)] for p in pontos]
-    usos = Counter(r.id for opcoes in candidatos for r in opcoes)
+    disponiveis = {p: r for p, r in ativos.items() if pts - p.fim <= tolerancia}
+    candidatos, usos = opcoes(disponiveis, pontos)
     # Quem disputou uma associação não pode reaparecer após o cruzamento.
-    ativos = [r for r in disponiveis if not usos[r.id]]
+    ativos = {p: r for p, r in disponiveis.items() if not usos[p]}
+    escolhidos = {p: lista[0] for p, lista in candidatos.items()
+                  if len(lista) == 1 and usos[lista[0]] == 1}
+    confirmadas = {}
+    futuras = None
+    for antes, agora in duplas(candidatos, usos, passo):
+        anterior = apoio.get(antes) or ordem_dimensoes(antes)
+        dimensoes = combinar_ordens(anterior, ordem_dimensoes(agora))
+        if dimensoes is None:
+            continue
+        if antes not in apoio:
+            # A terceira posição sustenta o início, mas não entra no histórico.
+            if futuras is None:
+                futuras = apoio_seguinte(ativos, pontos, seguintes, tolerancia, passo)
+            if agora not in futuras or combinar_ordens(dimensoes, futuras[agora]) is None:
+                continue
+        escolhidos.update(zip(agora, antes))
+        guardar_ordem(confirmadas, agora, dimensoes)
+
     vinculos = []
-    for ponto, opcoes in zip(pontos, candidatos):
-        if len(opcoes) == 1 and usos[opcoes[0].id] == 1:
-            rastro = opcoes[0]
-            motivo = "continuo" if rastro.pontos[-1].fim == pts else "retomado"
+    for ponto, origens in candidatos.items():
+        if ponto in escolhidos:
+            origem = escolhidos[ponto]
+            rastro = disponiveis[origem]
+            motivo = "continuo" if origem.fim == pts else "retomado"
         else:
             rastro = Rastro(f"r{len(rastros) + 1}")
             rastros.append(rastro)
-            motivo = "ambiguo" if opcoes else "novo"
+            motivo = "ambiguo" if origens else "novo"
         rastro.pontos.append(ponto)
-        ativos.append(rastro)
+        ativos[ponto] = rastro
         vinculos.append((rastro.id, motivo))
-    return ativos, iter(vinculos)
+    return ativos, confirmadas, iter(vinculos)
+
+
+def posicoes(observacoes):
+    largura, altura = observacoes.meta["video"]["quadro_px"]
+    for pts, pessoas in observacoes.amostras():
+        pessoas.sort(key=lambda p: p["caixa"])
+        pontos = [
+            Ponto(pts, pts, (p["posicao"][0] * largura, p["posicao"][1] * altura),
+                  p["altura"] * altura, (p["caixa"][2] - p["caixa"][0]) * largura,
+                  {(d, z) for d, nomes in p["zonas"].items() for z in nomes})
+            for p in pessoas if not p["cortada"]
+        ]
+        yield pts, pessoas, pontos
 
 
 def acompanhar(observacoes, rastros):
     a = observacoes.amostragem
-    largura, altura = observacoes.meta["video"]["quadro_px"]
     maximo = intervalo_maximo(a)
     tolerancia = FALHA_S * a.escala
-    ativos = []
-    amostras = chain(observacoes.amostras(), [(a.fim, [])])
-    for (pts, pessoas), (proximo, _) in pairwise(amostras):
+    passo = PASSO_DUPLA_S * a.escala
+    ativos, apoio = {}, {}
+    amostras = chain(posicoes(observacoes), [(a.fim, [], [])])
+    for (pts, pessoas, pontos), (proximo, _, seguintes) in pairwise(amostras):
         lacuna = proximo - pts > maximo
-        fim = pts if lacuna else proximo
-        pessoas.sort(key=lambda p: p["caixa"])
-        pontos = [
-            Ponto(pts, fim, (p["posicao"][0] * largura, p["posicao"][1] * altura),
-                  p["altura"] * altura, {(d, z) for d, nomes in p["zonas"].items() for z in nomes})
-            for p in pessoas if not p["cortada"]
-        ]
-        ativos, vinculos = associar(ativos, rastros, pts, pontos, tolerancia)
+        if not lacuna:
+            for ponto in pontos:
+                ponto.fim = proximo
+        ativos, apoio, vinculos = associar(ativos, rastros, pts, pontos, seguintes, apoio, tolerancia, passo)
         sinais = []
         for p in pessoas:
             identificador, motivo = (None, "posicao_incerta") if p["cortada"] else next(vinculos)
@@ -129,6 +228,7 @@ def acompanhar(observacoes, rastros):
         }
         if lacuna:
             ativos.clear()
+            apoio.clear()
 
 
 def movimento(pontos, escala):
