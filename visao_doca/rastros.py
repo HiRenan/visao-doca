@@ -183,18 +183,46 @@ def estaveis(antes, agora):
                for x, y in ((a.largura, b.largura), (a.altura, b.altura)))
 
 
-def apoio_seguinte(ausentes, pontos, seguintes, tolerancia, passo):
+def continuacao_direta(agora, destinos):
+    """Correspondência só para conferir a ordem, sem confirmar ou atribuir IDs."""
+    a, b = agora
+    if a not in destinos or b not in destinos:
+        return None
+    opcoes = destinos[a] | destinos[b]
+    if len(opcoes) != 2 or any(o not in agora for origens in opcoes.values() for o in origens):
+        return None
+    p, q = opcoes
+    for x, y in ((p, q), (q, p)):
+        if a not in opcoes[x] or b not in opcoes[y]:
+            continue
+        # As duas diretas precisam ser estritamente mais curtas que cada
+        # alternativa candidata. Um empate não determina a continuação.
+        maior = max(dist(a.xy, x.xy), dist(b.xy, y.xy))
+        if (a in opcoes[y] and ate_px(dist(a.xy, y.xy), maior)
+                or b in opcoes[x] and ate_px(dist(b.xy, x.xy), maior)):
+            continue
+        return x, y
+    return None
+
+
+def passo_seguinte(ausentes, pontos, seguintes, tolerancia, passo):
     if not seguintes or pontos[0].fim != seguintes[0].pts:
         return {}, {}
     # Também competem os rastros sem caixa agora que podem ser retomados lá.
     retomaveis = [o for o in ausentes if seguintes[0].pts - o.fim <= tolerancia]
     candidatos, usos = opcoes(retomaveis + pontos, seguintes)
+    # Com mais de dois destinos a continuação já é indeterminada. O índice
+    # guarda até dois por origem, cada um com a lista original de concorrentes.
+    destinos = defaultdict(dict)
+    for p, origens in candidatos.items():
+        for o in origens:
+            if usos[o] <= 2:
+                destinos[o][p] = origens
     apoio = {}
     for agora, depois in duplas(candidatos, usos, passo):
         apoio[agora] = depois
         apoio[agora[::-1]] = depois[::-1]
-    unicos = {o: p for p, o in pares_unicos(candidatos, usos).items()}
-    return apoio, unicos
+    return apoio, destinos
 
 
 def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
@@ -209,18 +237,19 @@ def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
         if not distintas(antes) or not distintas(agora) or not estaveis(antes, agora):
             continue
         a, b = (disponiveis[p] for p in antes)
-        dimensoes = combinar_ordens(ordem_anterior(a, b), ordem_dimensoes(agora))
+        atual = ordem_dimensoes(agora)
+        dimensoes = combinar_ordens(ordem_anterior(a, b), atual)
         if dimensoes is None:
             continue
         if futuras is None:
-            futuras, unicos = apoio_seguinte(ativos, pontos, seguintes, tolerancia, passo)
+            futuras, destinos = passo_seguinte(ativos, pontos, seguintes, tolerancia, passo)
         depois = futuras.get(agora)
         if depois is None:
-            if not a.confirmou_com(b, antes[0].pts):
+            # Se o histórico desempata uma dimensão, só o próximo passo forte
+            # sustenta o vínculo. Uma dimensão sempre igual não exige esse apoio.
+            if dimensoes != atual or not a.confirmou_com(b, antes[0].pts):
                 continue
-            # Pares únicos podem contradizer a ordem, mas não confirmar a disputa.
-            if all(p in unicos for p in agora):
-                depois = tuple(unicos[p] for p in agora)
+            depois = continuacao_direta(agora, destinos)
         elif not distintas(depois) or not estaveis(agora, depois):
             continue
         # Mesmo com apoio anterior, uma inversão já visível veta o passo.

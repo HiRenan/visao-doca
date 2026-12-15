@@ -1,11 +1,13 @@
 """O índice na lista de cada PTS identifica a pessoa apenas no gabarito."""
 
 import json
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from cenas_presencas import DOCA, pessoa, sintetizar
+from visao_doca.geometria import zonas
 from visao_doca.presencas import executar
 
 
@@ -13,16 +15,30 @@ def caixas(*xs):
     return [pessoa(x, altura=100, largura=32) if x is not None else None for x in xs]
 
 
+def distintas(*xs):
+    return [pessoa(x, 350, 100, (22, 35)[i % 2]) if x is not None else None for i, x in enumerate(xs)]
+
+
 def par(xa, xb, la=24, lb=36, ha=100, hb=100):
     return [pessoa(xa, 350, ha, la), pessoa(xb, 350, hb, lb)]
 
 
-def diagnostico(serie, duracao, hz):
+def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300)):
+    # Os rótulos podem mudar na terceira leitura sem mudar as caixas observadas.
+    if evento == "troca":
+        meio, depois = meio[::-1], depois[::-1]
+    elif evento == "substituicao":
+        meio = [meio[0], None, meio[1]]
+        depois = [depois[0], None, depois[1]]
+    return list(zip(tempos, (antes, antes, meio, depois), strict=True))
+
+
+def diagnostico(serie, duracao, hz, *, iou=0.45):
     with TemporaryDirectory(prefix="duplas ") as pasta:
         entrada = Path(pasta) / "observacoes.jsonl"
         saida = Path(pasta) / "presencas.jsonl"
         observacoes = [(t, [p for p in quadro if p is not None]) for t, quadro in serie]
-        sintetizar(entrada, observacoes, duracao, hz=hz)
+        sintetizar(entrada, observacoes, duracao, hz=hz, iou=iou)
         executar(str(entrada), str(saida))
         # A inversão das caixas muda o hash de origem.
         return list(map(json.loads, saida.read_bytes().splitlines()))[:-1]
@@ -32,13 +48,21 @@ def contar(serie, amostras):
     """Cada vínculo compara a pessoa atual com a última vista no mesmo ID."""
     ultimo_id, ultima_pessoa = {}, {}
     validos = quebras = falsos = trocas = 0
-    for (_, quadro), amostra in zip(serie, amostras, strict=True):
-        referencia = {tuple(p["posicao"]): i for i, p in enumerate(quadro) if p is not None}
-        for p in amostra["pessoas"]:
+    for (pts, quadro), amostra in zip(serie, amostras, strict=True):
+        # O consumidor publica as ocorrências em ordem de caixa. Os pés podem coincidir.
+        referencia = sorted((p["caixa"], i, p) for i, p in enumerate(quadro) if p is not None)
+        if len({tuple(c) for c, _, _ in referencia}) != len(referencia):
+            raise ValueError("Caixas idênticas sem gabarito unívoco.")
+        if pts != amostra["pts"]:
+            raise ValueError("PTS divergente do gabarito.")
+        for (_, rotulo, origem), p in zip(referencia, amostra["pessoas"], strict=True):
             rastro = p["rastro_id"]
+            if (any(p[k] != origem[k] for k in ("posicao", "altura", "cortada", "escore"))
+                    or p["zonas"] != zonas({"A": DOCA}, origem["posicao"])
+                    or (rastro is None) != origem["cortada"]):
+                raise ValueError("Ocorrência divergente do gabarito.")
             if rastro is None:
                 continue
-            rotulo = referencia[tuple(p["posicao"])]
             if rastro in ultima_pessoa:
                 if ultima_pessoa[rastro] == rotulo:
                     validos += 1
@@ -92,6 +116,24 @@ class TestDuplas(unittest.TestCase):
             self.assertAlmostEqual(sum(v["duracao_s"] for v in visitas), soma / 1000)
         self.assertEqual(contar(serie, self.amostras), esperados)
 
+    def test_contador_distingue_caixas_com_os_mesmos_pes_e_valida_a_ordem(self):
+        quadro = [pessoa(616, 350, 112, 20), pessoa(616, 350, 121, 50)]
+        self.conferir([(0, quadro)], 100, (0, 0, 0, 0))
+        self.assertEqual([p["altura"] for p in self.amostras[0]["pessoas"]], [p["altura"] for p in quadro[::-1]])
+        serie = [(t, quadro) for t in (0, 100, 200)]
+        self.conferir(serie, 300, (0, 4, 0, 0))
+        a = self.amostras[0]
+        for invalida in (dict(a, pts=1), dict(a, pessoas=a["pessoas"][::-1]), dict(a, pessoas=a["pessoas"][:1])):
+            with self.assertRaises(ValueError):
+                contar(serie[:1], [invalida])
+
+    def test_contador_recusa_identidade_de_caixas_identicas(self):
+        serie = [(t, caixas(616, 616)) for t in (0, 100, 200)]
+        dados = diagnostico(serie, 300, 10, iou=1)
+        self.assertEqual(sum("rastro" in d for d in dados), 6)
+        with self.assertRaisesRegex(ValueError, "gabarito unívoco"):
+            contar(serie, [a for a in dados if "pts" in a])
+
     def test_paradas_e_lado_a_lado_preservam_visitas_so_com_passos_curtos(self):
         for hz in (2, 10):
             for velocidade in (0, 10):
@@ -140,7 +182,9 @@ class TestDuplas(unittest.TestCase):
         for largura, altura, n in ((20.99, 104.99, 4), (21, 105, 4), (21.01, 105, 0), (21, 105.01, 0)):
             fixas = par(700, 739, 20, 36)
             variacao = par(700, 739, largura, 36, altura)
-            self.conferir([(0, fixas), (100, variacao), (200, fixas)], 300, (n, 4 - n, 0, 0))
+            # Voltar ao empate de altura no fim custa as últimas duas ligações.
+            self.conferir([(0, fixas), (100, variacao), (200, fixas)], 300, (n // 2, 4 - n // 2, 0, 0))
+            self.conferir([(0, fixas), (100, variacao), (200, variacao)], 300, (n, 4 - n, 0, 0))
 
     def test_pares_unicos_e_empate_nao_unem_visitas_de_pessoas_diferentes(self):
         for inicio, empate, troca in (
@@ -190,6 +234,126 @@ class TestDuplas(unittest.TestCase):
                 serie.append((i * 100, [pessoa(700 + dx, 310, 100, 32), pessoa(700 - dx, 356, altura, 37)]))
             self.conferir(serie, 500, (n, 8 - n, 0, 0))
 
+    def test_inversao_na_borda_do_raio_separa_visitas_nas_tres_historias(self):
+        for d in (49, 49.0001, 49.5, 50, 50.0001):
+            antes, empate, depois = [par(575, 575 + d, 32, 36, 100, h) for h in (102, 100, 98)]
+            for evento in ("troca", "substituicao", "repouso"):
+                with self.subTest(d=d, evento=evento):
+                    serie = historia(antes, empate, depois, evento)
+                    if d > 50:  # Pares únicos desde o início, limite preexistente.
+                        esperados = {"troca": (4, 0, 2, 2), "substituicao": (5, 0, 1, 0), "repouso": (6, 0, 0, 0)}
+                        self.conferir(serie, 400, esperados[evento])
+                        self.assertEqual(self.por_rastro, {"r2": 0.4})
+                        continue
+                    self.conferir(serie, 400, (2, 3 if evento == "substituicao" else 4, 0, 0))
+                    self.assertEqual([[(p["rastro_id"], p["vinculo"]) for p in a["pessoas"]] for a in self.amostras],
+                                     [[("r1", "novo"), ("r2", "novo")], [("r1", "continuo"), ("r2", "continuo")],
+                                      [("r3", "ambiguo"), ("r4", "ambiguo")], [("r5", "ambiguo"), ("r6", "ambiguo")]])
+                    self.assertEqual([(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in self.mesa],
+                                     [("r2", 0, 200), ("r4", 200, 300), ("r6", 300, 400)])
+                    self.assertEqual(self.por_rastro, {"r2": 0.2, "r4": 0.1, "r6": 0.1})
+
+    def test_veto_com_quatro_tres_ou_duas_opcoes_nos_dois_sentidos(self):
+        eixos = (
+            ((32, 33, 100, 114), (32, 32, 100, 114), (33, 32, 100, 114)),
+            ((32, 36, 100, 102), (32, 36, 100, 100), (32, 36, 100, 98)),
+        )
+        finais = ((4, 0, 0), (3, 3, 0), (2, 3, 3))
+        for medidas, sentido, final, empatar, inverter in product(eixos, (1, -1), finais, (True, False), (True, False)):
+            normal, igual, inversa = medidas
+            opcoes, dx, dy = final
+            with self.subTest(normal=normal, sentido=sentido, opcoes=opcoes, empate=empatar, inversao=inverter):
+                a, b = 600 - 24 * sentido, 600 + 24 * sentido
+                antes = par(a, b, *normal)
+                meio = par(a, b, *igual) if empatar else antes
+                depois = par(a - dx * sentido, b + dy * sentido, *(inversa if inverter else normal))
+                serie = historia(antes, meio, depois, "troca" if inverter else "repouso")
+                apoio = opcoes == 4 and not inverter
+                continua = apoio or (not empatar and not inverter)
+                # O último passo também pode formar dois pares únicos.
+                n = 2 + 2 * continua + 2 * (apoio or opcoes == 2)
+                self.conferir(serie, 400, (n, 6 - n, 0, 0))
+                motivo = "continuo" if continua else "ambiguo"
+                self.assertEqual([p["vinculo"] for p in self.amostras[2]["pessoas"]], [motivo] * 2)
+                curta = [(t - 100, q) for t, q in serie[1:]]
+                n = 4 if apoio else (2 if opcoes == 2 else 0)
+                self.conferir(curta, 300, (n, 4 - n, 0, 0))
+
+    def test_veto_depois_de_150_ms_mas_sem_atravessar_lacuna(self):
+        antes, empate = [par(575, 623, 32, 36, 100, h) for h in (102, 100)]
+        for t, altura, empatar in product((400, 401, 435, 438), (98, 102), (True, False)):
+            with self.subTest(t=t, altura=altura, empate=empatar):
+                lacuna = t == 438
+                inversao_visivel = altura == 98 and not lacuna
+                apoio = t == 400 and altura == 102
+                depois = par(575, 623, 32, 36, 100, altura)
+                evento = "troca" if inversao_visivel else "repouso"
+                serie = historia(antes, empate if empatar else antes, depois, evento, (0, 125, 250, t))
+                n = 6 if apoio else (2 if empatar or inversao_visivel else 4)
+                self.conferir(serie, 500, (n, 6 - n, 0, 0), hz=8, lacunas=(250,) if lacuna else ())
+                if lacuna:
+                    self.assertEqual([p["vinculo"] for p in self.amostras[3]["pessoas"]], ["novo"] * 2)
+                    self.assertEqual([(v["inicio_pts"], v["fim_pts"]) for v in self.mesa], [(0, 250), (438, 500)])
+                curta = [(pts - 125, q) for pts, q in serie[1:]]
+                n = 4 if apoio else 0
+                self.conferir(curta, 375, (n, 4 - n, 0, 0), hz=8, lacunas=(125,) if lacuna else ())
+
+    def test_veto_quando_o_movimento_ou_a_separacao_impedem_apoio(self):
+        for a, b, x, y in ((575, 615, 575, 621), (585, 619, 588, 616)):
+            antes, empate = [par(a, b, 32, 36, 100, h) for h in (102, 100)]
+            for h, empatar in product((98, 102), (True, False)):
+                with self.subTest(x=x, y=y, altura=h, empate=empatar):
+                    depois = par(x, y, 32, 36, 100, h)
+                    serie = historia(antes, empate if empatar else antes, depois, "troca" if h == 98 else "repouso")
+                    self.conferir(serie, 400, (2, 4, 0, 0) if empatar or h == 98 else (4, 2, 0, 0))
+                    self.conferir([(t - 100, q) for t, q in serie[1:]], 300, (0, 4, 0, 0))
+
+    def test_empate_de_ordem_conhecida_exige_apoio_seguinte_nas_tres_historias(self):
+        for hz, b, x, h, tempos in ((8, 623, 623, 98, (0, 125, 250, 438)), (10, 615, 621, 102, (0, 100, 200, 300))):
+            antes, empate = [par(575, b, 32, 36, 100, altura) for altura in (102, 100)]
+            depois = par(575, x, 32, 36, 100, h)
+            for evento in ("repouso", "troca", "substituicao"):
+                with self.subTest(hz=hz, evento=evento):
+                    serie = historia(antes, empate, depois, evento, tempos)
+                    metricas = (2, 3 if evento == "substituicao" else 4, 0, 0)
+                    self.conferir(serie, 4000 // hz, metricas, hz, lacunas=(250,) if hz == 8 else ())
+                    self.assertEqual([(p["rastro_id"], p["vinculo"]) for p in self.amostras[2]["pessoas"]],
+                                     [("r3", "ambiguo"), ("r4", "ambiguo")])
+                    visitas = [(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in self.mesa]
+                    if hz == 8:
+                        self.assertEqual(visitas, [("r2", 0, 250), ("r6", 438, 500)])
+                        self.assertEqual(self.por_rastro, {"r2": 0.25, "r6": 0.062})
+                    else:
+                        self.assertEqual(visitas, [("r2", 0, 200), ("r4", 200, 300), ("r6", 300, 400)])
+                        self.assertEqual(self.por_rastro, {"r2": 0.2, "r4": 0.1, "r6": 0.1})
+
+    def test_continuacao_indeterminada_nao_veta_nem_confirma(self):
+        antes, empate, inversa = [par(575, 615, 32, 36, 100, h) for h in (102, 100, 98)]
+        for meio, n in ((empate, 2), (antes, 4)):
+            inicio = [(0, antes), (100, antes), (200, meio)]
+            self.conferir(inicio, 300, (n, 4 - n, 0, 0))
+            for fim in ([pessoa(575, 350, 100, 32), pessoa(595, 375, 98, 36)],
+                        inversa + [pessoa(655, 350, 100, 22)], inversa[:1], []):
+                quebras = min(2, len(fim))
+                self.conferir(inicio + [(300, fim)], 400, (n, 4 - n + quebras, 0, 0))
+                self.conferir([(0, antes), (100, meio), (200, fim)], 300, (0, 2 + quebras, 0, 0))
+
+    def test_terceiro_retomavel_impede_usar_a_inversao_para_vetar(self):
+        antes, empate = [par(575, 615, 32, 36, 100, h) for h in (102, 100)]
+        depois = par(575, 621, 32, 36, 100, 98)
+        # A última caixa está a 19 ou 20 px do terceiro. A retomada alcança 19,6 px.
+        for meio, x, n in ((empate, 640, 2), (empate, 641, 2), (antes, 640, 4), (antes, 641, 2)):
+            serie = [(0, [None, None, pessoa(x, 350, 100, 24)]), (100, []),
+                     (200, antes), (300, antes), (400, meio), (500, depois)]
+            self.conferir(serie, 600, (n, 6 - n, 0, 0))
+
+    def test_corte_na_leitura_seguinte_nao_veta_a_dupla(self):
+        antes, empate = [par(944, 980, 32, 36, 100, h) for h in (102, 100)]
+        depois = par(944, 982, 32, 36, 100, 98)
+        for meio, n in ((empate, 2), (antes, 4)):
+            self.conferir(historia(antes, meio, depois, "repouso"), 400, (n, 5 - n, 0, 0))
+            self.assertEqual(self.amostras[-1]["pessoas"][1]["vinculo"], "posicao_incerta")
+
     def test_substituicao_e_cruzamento_com_ordem_preservada_interrompem_os_dois_ids(self):
         inicio = par(586, 625, 40, 36)
         fim = [inicio[0], None, pessoa(624, 350, 100, 16)]
@@ -204,6 +368,16 @@ class TestDuplas(unittest.TestCase):
             for gerar, n in ((caixas, 0), (par, validos)):
                 serie = [(100 * i, gerar(700 + i * passo, 700 + distancia + i * passo)) for i in range(3)]
                 self.conferir(serie, 300, (n, 4 - n, 0, 0))
+
+    def test_deslocamento_de_cada_integrante_nos_dois_sentidos(self):
+        for indice in (0, 1):
+            for sentido in (-1, 1):
+                for passo, n in ((5, 4), (5.0001, 0), (11, 0)):
+                    xs = [700, 737]
+                    xs[indice] += sentido * passo
+                    with self.subTest(indice=indice, xs=xs):
+                        serie = [(0, par(700, 737)), (100, par(700, 737)), (200, par(*xs))]
+                        self.conferir(serie, 300, (n, 4 - n, 0, 0))
 
     def test_dois_passos_pelos_pts_inclusive_150_ms_sem_depender_de_hz(self):
         # A 8 Hz o limite de cobertura é 187,5 ms. Um passo de 151 ms ainda tem duração.
@@ -291,17 +465,19 @@ class TestDuplas(unittest.TestCase):
             passo = 1000 // hz
             for posicoes in ([(700, 737), (710, 727), (727, 710), (737, 700)],
                              [(700, 737), (700,), (700, 737)]):
-                with self.subTest(hz=hz, posicoes=posicoes):
-                    serie = [(i * passo, caixas(*xs)) for i, xs in enumerate(posicoes)]
-                    self.conferir(serie, len(serie) * passo, (0, sum(map(len, posicoes)) - 2, 0, 0), hz)
+                for gerar in (caixas, distintas):
+                    with self.subTest(hz=hz, posicoes=posicoes, gerar=gerar.__name__):
+                        serie = [(i * passo, gerar(*xs)) for i, xs in enumerate(posicoes)]
+                        self.conferir(serie, len(serie) * passo, (0, sum(map(len, posicoes)) - 2, 0, 0), hz)
 
     def test_um_par_forte_nao_basta_nem_sobra_ligacao_por_eliminacao(self):
-        for xs in ((700, 748), (700, 752), (705, 732), (700, 737, 772)):
-            with self.subTest(xs=xs):
-                serie = [(0, caixas(700, 737)), (100, caixas(700, 737)), (200, caixas(*xs))]
-                self.conferir(serie, 300, (0, 4, 0, 0))
-        serie = [(0, caixas(700, 737, 772)), (100, caixas(700, 737)), (200, caixas(700, 737))]
-        self.conferir(serie, 300, (0, 4, 0, 0))
+        for gerar in (caixas, distintas):
+            for xs in ((700, 748), (700, 752), (705, 732), (700, 737, 772)):
+                with self.subTest(xs=xs, gerar=gerar.__name__):
+                    serie = [(0, gerar(700, 737)), (100, gerar(700, 737)), (200, gerar(*xs))]
+                    self.conferir(serie, 300, (0, 4, 0, 0))
+            serie = [(0, gerar(700, 737, 772)), (100, gerar(700, 737)), (200, gerar(700, 737))]
+            self.conferir(serie, 300, (0, 4, 0, 0))
 
     def test_retomada_disputada_impede_apoio_mesmo_com_terceiro_rastro_oculto(self):
         for gerar in (caixas, par):
@@ -310,9 +486,10 @@ class TestDuplas(unittest.TestCase):
             self.conferir(serie, 500, (0, 4, 0, 0))
 
     def test_outra_dupla_na_mesma_amostra_nao_serve_de_apoio(self):
-        serie = [(0, caixas(700, 737)), (100, caixas(700, 737, 830, 867)),
-                 (200, caixas(None, None, 830, 867))]
-        self.conferir(serie, 300, (0, 4, 0, 0))
+        for gerar in (caixas, distintas):
+            serie = [(0, gerar(700, 737)), (100, gerar(700, 737, 830, 867)),
+                     (200, gerar(None, None, 830, 867))]
+            self.conferir(serie, 300, (0, 4, 0, 0))
 
     def test_concorrente_extra_interrompe_apenas_a_dupla_que_disputa(self):
         for x in (665, 912):
@@ -346,10 +523,11 @@ class TestDuplas(unittest.TestCase):
             self.assertEqual([p["vinculo"] for p in self.amostras[3]["pessoas"]], ["retomado"] * 2)
             self.assertTrue(all(r["deslocamento_px"] is None for r in self.rastros))
             self.assertEqual(len(self.mesa), 8)
-        serie = [(t, caixas(945, 984 if t == 200 else 982)) for t in range(0, 500, 100)]
-        self.conferir(serie, 500, (0, 7, 0, 0))
-        cortada = self.amostras[2]["pessoas"][1]
-        self.assertEqual((cortada["rastro_id"], cortada["vinculo"]), (None, "posicao_incerta"))
+        for gerar, borda in ((caixas, 984), (distintas, 982.5)):
+            serie = [(t, gerar(945, borda if t == 200 else 982)) for t in range(0, 500, 100)]
+            self.conferir(serie, 500, (0, 7, 0, 0))
+            cortada = self.amostras[2]["pessoas"][1]
+            self.assertEqual((cortada["rastro_id"], cortada["vinculo"]), (None, "posicao_incerta"))
 
     def test_saida_e_retorno_nao_unem_as_visitas(self):
         serie = [(i * 100, caixas(x, x + 37)) for i, x in enumerate((602, 598, 594, 598, 602))]
