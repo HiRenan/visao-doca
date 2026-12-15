@@ -6,6 +6,8 @@ Para experimentar a detecção de pessoas, use [calibração e observações loc
 
 O [ensaio de estados das docas em CPU](docs/estados.md) usa controles sintéticos para testar a leitura da porta e do veículo. O módulo experimental `visao_doca.estados` grava as medidas e os intervalos em outro arquivo local. A avaliação nas câmeras continua pendente.
 
+O [ensaio de presença por zona](docs/presencas.md) lê o JSONL local de `observar` sem repetir a inferência. O módulo experimental `visao_doca.presencas` estima visitas por rastro temporário, deslocamento em pixels e tempo ocupado por zona, inclusive na mesa. Ainda depende de conferência nas câmeras.
+
 Consulte as [regras de revisão](docs/regras.md) e o [contrato JSON com exemplos sintéticos](docs/contrato-json.md) da futura análise local.
 
 ## Verificar o ambiente
