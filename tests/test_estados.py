@@ -114,6 +114,80 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_faixa_clara_entre_juntas_preserva_painel_e_conflito(self):
+        import numpy as np
+        from cenas_docas import INCLINADO, RETO, par_com_faixa
+
+        tipos = ("fechada", "sem base", "mascara", "conflito", "livre")
+        casos = product(tipos, (RETO, INCLINADO), (26, 40, 60), (-12, 0, 12))
+        for tipo, vao, contraste, brilho in casos:
+            with self.subTest(tipo=tipo, vao=vao, contraste=contraste, brilho=brilho):
+                normal, realce = par_com_faixa(tipo, vao, contraste, brilho)
+                tons = np.asarray(normal)[:, :, 0]
+                alterados = tons != np.asarray(realce)[:, :, 0]
+                self.assertTrue(alterados.any())
+                self.assertFalse((tons[alterados] == 100 - contraste + brilho).any())
+                antes, original = analisar(normal, vao)
+                depois, medidas = analisar(realce, vao)
+                self.assertEqual(antes[:2], CONTROLES[tipo])
+                self.assertEqual(depois, antes)
+                if tipo == "fechada":
+                    self.assertEqual(len(medidas["painel"]["juntas_y"]), 6)
+                    self.assertTrue(medidas["painel"]["base_continua"])
+                if tipo == "conflito":
+                    self.assertIn("Conflito", depois.motivo)
+                for chave in ("juntas_y", "juntas_laterais_y", "bases_y"):
+                    self.assertEqual(medidas["painel"][chave], original["painel"][chave])
+
+    def test_faixa_clara_so_muda_o_limiar_das_horizontais_do_painel(self):
+        from cenas_docas import RETO, par_com_faixa
+
+        for contraste in (10, 23, 24, 25):
+            with self.subTest(contraste=contraste):
+                _, imagem = par_com_faixa("fechada", contraste=contraste)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura.porta, "fechada" if contraste >= 24 else "inconclusiva")
+                self.assertAlmostEqual(medidas["contraste"], 239 - (100 - contraste), places=4)
+                # Mesmo com juntas visíveis, o contorno e o piso mantêm o limiar do vão.
+                self.assertEqual(medidas["contorno"]["travessas"][1], 0)
+                self.assertEqual(medidas["densidade_bordas"][1], 0)
+
+    def test_faixa_clara_mais_larga_preserva_conflito(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        imagem, _ = par_com_faixa("conflito")
+        # A faixa entre duas juntas ocupa mais de 5% da grade.
+        faixa = [(4, 39), (96, 39), (96, 45), (4, 45)]
+        ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(231,) * 3)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertTrue(medidas["par_principal_valido"])
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertIn("Conflito", leitura.motivo)
+
+    def test_faixa_clara_em_painel_com_iluminacao_desigual(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        # Entre a última junta e a base, o tom sobe de 100 para 103.
+        # O contraste com as juntas é de 23 no restante e de 26 nesse trecho.
+        faixa = [(0, 79), (100, 79), (100, 86), (0, 86)]
+        for imagem in par_com_faixa("fechada", contraste=23):
+            ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(103,) * 3)
+            self.assertEqual(analisar(imagem, RETO)[0].porta, "fechada")
+
+    def test_faixa_clara_e_sombras_finas_nao_bastam_para_fechar_o_vao(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        _, imagem = par_com_faixa("lisa")
+        for y in (10, 24, 37, 47, 91):
+            faixa = [(0, y), (100, y), (100, y + 1), (0, y + 1)]
+            ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(74,) * 3)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertFalse(medidas["painel"]["base_continua"])
+
     def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
         import numpy as np
         from visao_doca.sinais_doca import obliquas

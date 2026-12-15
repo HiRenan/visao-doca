@@ -55,7 +55,7 @@ requer_video = unittest.skipUnless(
 class TestEvidencia(unittest.TestCase):
     VAO = [[0, 0], [1, 0], [1, 1], [0, 1]]
 
-    def medir(self, imagens):
+    def medir(self, imagens, vao=None):
         from cenas_docas import gravar
 
         with tempfile.TemporaryDirectory() as pasta:
@@ -65,7 +65,7 @@ class TestEvidencia(unittest.TestCase):
             dados = json.loads(EXEMPLO.read_bytes())
             vista = dados["calibracao"]["cam-1"]
             vista["area_util"] = [0, 0, 1, 1]
-            vista["docas"]["d1"]["vao"] = self.VAO
+            vista["docas"]["d1"]["vao"] = vao or self.VAO
             config.write_text(json.dumps(dados), encoding="utf-8")
             gravar(entrada, imagens)
             resposta = executar(entrada, "--camera", "cam-1", "--config", config, "--saida", saida)
@@ -76,6 +76,35 @@ class TestEvidencia(unittest.TestCase):
         self.assertEqual([q["pts"] for q in quadros], list(range(0, duracao, 3000)))
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"] for q in quadros], resumo
+
+    def test_faixa_clara_nao_interrompe_fechamento_nem_confirma_abertura(self):
+        from cenas_docas import RETO, par_com_faixa
+
+        for tipo, porta, veiculo, estado in (
+            ("fechada", "fechada", None, "fechada"),
+            ("conflito", "inconclusiva", None, "inconclusivo"),
+            ("sem base", "inconclusiva", None, "inconclusivo"),
+            ("livre", "aberta", False, "aberta_sem_veiculo"),
+        ):
+            with self.subTest(tipo=tipo):
+                normal, realce = par_com_faixa(tipo)
+                quadros, resumo = self.medir([normal] * 10 + [realce] * 10 + [normal] * 10, RETO)
+                for quadro in quadros:
+                    candidato = quadro["candidato"]
+                    self.assertEqual((candidato["porta"], candidato["veiculo"]), (porta, veiculo))
+                    if tipo == "conflito":
+                        self.assertIn("Conflito", candidato["motivo"])
+                self.assertEqual(len(resumo["intervalos"]), 1)
+                trecho = resumo["intervalos"][0]
+                self.assertEqual((trecho["porta"], trecho["veiculo"]), (porta, veiculo))
+                self.assertEqual(trecho["estado"], estado)
+                self.assertEqual(resumo["estado_pts"][estado], 90000)
+                self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (0, 90000))
+                self.assertEqual((trecho["limite_inicio"], trecho["limite_fim"]), ("arquivo", "arquivo"))
+                visivel = porta != "inconclusiva"
+                self.assertEqual(trecho["inicio_porta_pts"], 0 if visivel else None)
+                self.assertEqual(trecho["confirmacao_porta_pts"], 15000 if visivel else None)
+                self.assertEqual(trecho["confirmacao_veiculo_pts"], 15000 if veiculo is not None else None)
 
     def conferir_abertura_sem_contexto(self, imagens):
         quadros, resumo = self.medir(imagens)

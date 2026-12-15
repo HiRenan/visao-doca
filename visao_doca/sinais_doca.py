@@ -11,6 +11,10 @@ def menor_borda(pontos):
     return min(dist(p, q) for p, q in zip(pontos, pontos[1:] + pontos[:1]))
 
 
+def limiar_borda(contraste):
+    return max(10, 0.18 * contraste)
+
+
 class Grade:
     def __init__(self, vao, t: Transformacao):
         originais = [(x * t.quadro[0], y * t.quadro[1]) for x, y in vao]
@@ -35,29 +39,33 @@ class Grade:
         r, g, b = quadro[self.y, self.x].astype(np.float32).transpose(2, 0, 1)
         luz = np.zeros((100, 100), dtype=np.float32)
         luz[3:97, 3:97] = 0.299 * r + 0.587 * g + 0.114 * b
-        medidas.update(medir_luz(luz))
-        limiar = max(10, 0.18 * medidas["contraste"])
+        iluminacao, contraste_painel = medir_luz(luz)
+        medidas.update(iluminacao)
+        limiar = limiar_borda(medidas["contraste"])
         # Não deixar sombras ou marcações de fora da margem entrarem nas diferenças.
         gx = np.zeros_like(luz)
         gy = np.zeros_like(luz)
         gx[3:97, 4:96] = luz[3:97, 5:97] - luz[3:97, 3:95]
         gy[4:96, 3:97] = luz[5:97, 3:97] - luz[3:95, 3:97]
         dx, dy = np.abs(gx), np.abs(gy)
-        horizontais = (dy >= limiar) & (dy > 2 * dx)
+        direcao_horizontal = dy > 2 * dx
+        horizontais_contorno = (dy >= limiar) & direcao_horizontal
+        horizontais_painel = (dy >= limiar_borda(contraste_painel)) & direcao_horizontal
         verticais = (dx >= limiar) & (dx > 2 * dy)
         inclinadas = (dx >= limiar) & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
         bordas = (dx >= limiar) | (dy >= limiar)
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
-            "painel": painel(alargar(horizontais)),
+            "painel": painel(alargar(horizontais_painel)),
             **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
-            "contorno": contorno(horizontais, verticais, gy),
+            "contorno": contorno(horizontais_contorno, verticais, gy),
             **detalhes_fundo(bordas[:, 3:97]),
         })
         return medidas
 
 
 def medir_luz(luz):
+    """Separe o contraste usado nas juntas das medidas publicadas do vão."""
     def contraste(regiao):
         minimo, maximo = np.percentile(regiao, [1, 99])
         return float(maximo - minimo)
@@ -70,7 +78,11 @@ def medir_luz(luz):
                 "contraste": contraste(parte),
                 "extremos": float(((parte <= 4) | (parte >= 251)).mean()),
             }
-    return {"contraste": contraste(luz[3:97, 3:97]), "regioes": regioes}
+    p1, p10, p90, p95, p99 = np.percentile(luz[3:97, 3:97], [1, 10, 90, 95, 99])
+    # Descarte os 10% ou 5% mais claros só se ainda houver contraste
+    # suficiente sem as marcas escuras esparsas. Mantenha P1 para as juntas.
+    claro_painel = next((p for p in (p90, p95) if p - p10 >= 24), p99)
+    return {"contraste": float(p99 - p1), "regioes": regioes}, float(claro_painel - p1)
 
 
 def alargar(mascara):

@@ -10,10 +10,7 @@ RETO = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
 INCLINADO = [[0.25, 0.13], [0.71, 0.18], [0.86, 0.82], [0.16, 0.74]]
 
 
-def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
-    imagem = Image.new("L", tamanho, fundo)
-    desenho = ImageDraw.Draw(imagem)
-
+def projetar(vao, tamanho, vertices):
     def ponto(x, y):
         a, b, c, d = vao
         return tuple(round(dim * (
@@ -21,8 +18,15 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
             + y * ((100 - x) * d[i] + x * c[i])
         ) / 10000) for i, dim in enumerate(tamanho))
 
+    return [ponto(x, y) for x, y in vertices]
+
+
+def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
+    imagem = Image.new("L", tamanho, fundo)
+    desenho = ImageDraw.Draw(imagem)
+
     def forma(cor, *vertices):
-        desenho.polygon([ponto(x, y) for x, y in vertices], fill=cor + brilho)
+        desenho.polygon(projetar(vao, tamanho, vertices), fill=cor + brilho)
 
     def bloco(x0, y0, x1, y1, cor):
         forma(cor, (x0, y0), (x1, y0), (x1, y1), (x0, y1))
@@ -70,6 +74,17 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
     if tipo == "saturada":
         bloco(0, 0, 100, 100, 255)
     return imagem.convert("RGB")
+
+
+def par_com_faixa(tipo, vao=RETO, contraste=26, brilho=0):
+    """Mesma cena com e sem um realce entre duas juntas."""
+    original = cena(tipo, (640, 360), vao).getchannel("R")
+    tons = {130: 100, 54: 100 - contraste}
+    normal = original.point(lambda v: tons.get(v, v))
+    realce = normal.copy()
+    faixa = [(30, 15), (65, 15), (65, 19), (30, 19)]
+    ImageDraw.Draw(realce).polygon(projetar(vao, normal.size, faixa), fill=239)
+    return tuple(i.point(lambda v: v + brilho).convert("RGB") for i in (normal, realce))
 
 
 def gravar(entrada, imagens, taxa=10, filtro="null"):

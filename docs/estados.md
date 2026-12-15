@@ -88,7 +88,7 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 | Sinal | Critério local |
 | --- | --- |
 | Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
-| Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
+| Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Só as horizontais do painel usam o ajuste para realces descrito abaixo. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
 | Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, com a primeira antes de 45, a última em 45 ou depois e extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
 | Abertura | As duas arestas de maior apoio, uma de cada lado, convergem para o fundo entre as linhas 56 e 82. Exige-se inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% por lado e separação de pelo menos 40 na linha 82. Outro par que atenda aos mesmos limites pode indicar conflito com o painel. |
 | Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
@@ -99,6 +99,25 @@ Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela 
 Nas juntas completas e nas laterais, o ensaio percorre os centros de 8 a 83 de cima para baixo. Mantém o primeiro e escolhe cada próximo a pelo menos sete linhas do anterior. Se encontrar três ou mais, usa o maior centro elegível como última junta. Assim preserva o espaçamento e cobre a maior extensão possível. Se existir uma trinca válida entre os centros medidos, a distribuição será reconhecida. Essa garantia só vale depois de separar as faixas. Marcas que se fundem na imagem podem formar um único centro.
 
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Quando uma faixa clara aparece entre as juntas
+
+Uma faixa clara pode elevar P99 sem cobrir nenhuma junta. Para medir as juntas e a base do painel, o ensaio tenta desconsiderar os 10% mais claros da grade interna. Usa **P90 − P1** se **P90 − P10 ≥ 24**. Se faltar contraste, tenta **P95 − P1** com a mesma exigência de 24 níveis entre P95 e P10. Se ambos falharem, vale P99 − P1.
+
+P90 permite lidar com faixas mais largas. P95 preservou a leitura em um painel com brilho desigual após compressão. A comparação com P10 evita que apenas algumas sombras finas e um realce isolado reduzam o limiar em um fundo uniforme. O campo `contraste`, a visibilidade, a densidade de bordas, o fundo, o contorno e a profundidade continuam usando P99 − P1.
+
+Rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k faixa_clara -v`. Os controles comparam os mesmos desenhos de 640 × 360 com e sem uma faixa de luminância 239 entre 30% e 65% da largura e 15% e 19% da altura do vão. Combinam duas projeções, cinco cenas, contrastes de junta de 26, 40 e 60 e variações de brilho de −12, zero e +12. No painel frontal de tom 100 e juntas de tom 74, a faixa elevou o contraste publicado de 26 para 165. O limiar geral subiu de 10 para 29,7. Nas horizontais do painel, o limiar ficou em 10 e preservou as seis juntas e a base na linha 91.
+
+Nos quatro MP4 a 10 Hz, a faixa só aparece de 1 a 2 s. Confira `candidato.porta` e os intervalos de `porta` e `veiculo` separadamente. Antes do ajuste, a cena de conflito tinha 1 s de abertura indevida com confirmação em 1,5 s. O veículo incerto deixava o estado conjunto inconclusivo pelos mesmos 3 s.
+
+| Cena | Porta nos 3 s após o ajuste | Veículo | Confirmação |
+| --- | --- | --- | --- |
+| Painel completo | Fechada | `null` | Porta em 0,5 s |
+| Juntas e profundidade | Inconclusiva | `null` | Nenhuma |
+| Painel sem base | Inconclusiva | `null` | Nenhuma |
+| Vão livre | Aberta | Ausente | Porta e veículo em 0,5 s |
+
+O ajuste é heurístico. Um realce amplo pode alcançar até P90. Na presença de profundidade, juntas muito fracas ou uma lateral coberta ainda podem levar a uma abertura indevida. Marcas horizontais alinhadas sobre um vão aberto podem criar conflito e tornar a porta inconclusiva. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
 
 ### Como conferir a profundidade
 
