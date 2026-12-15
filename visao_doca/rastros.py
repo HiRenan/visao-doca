@@ -109,6 +109,14 @@ def separados(a, b):
     return ate_px(SEPARACAO_DUPLA * min(a.altura, b.altura), dist(a.xy, b.xy))
 
 
+def diretas_mais_curtas(a, b, p, q, candidatos):
+    # As alturas de referência podem ser diferentes. Compare também em pixels
+    # a maior direta com cada cruzada candidata, sem aceitar empates.
+    maior = max(dist(a.xy, p.xy), dist(b.xy, q.xy))
+    return not (a in candidatos[q] and ate_px(dist(a.xy, q.xy), maior)
+                or b in candidatos[p] and ate_px(dist(b.xy, p.xy), maior))
+
+
 def duplas(candidatos, usos, passo):
     """Duas origens e dois destinos exclusivos, com ambas as alternativas distantes."""
     grupos = defaultdict(list)
@@ -122,7 +130,8 @@ def duplas(candidatos, usos, passo):
         for p, q in (destinos, destinos[::-1]):
             if (ate_px(dist(a.xy, p.xy), RAIO_DUPLA * min(a.altura, p.altura))
                     and ate_px(dist(b.xy, q.xy), RAIO_DUPLA * min(b.altura, q.altura))
-                    and separados(a, q) and separados(b, p)):
+                    and separados(a, q) and separados(b, p)
+                    and diretas_mais_curtas(a, b, p, q, candidatos)):
                 yield (a, b), (p, q)
                 break
 
@@ -184,7 +193,7 @@ def estaveis(antes, agora):
 
 
 def continuacao_direta(agora, destinos):
-    """Correspondência só para conferir a ordem, sem confirmar ou atribuir IDs."""
+    """Correspondência só para conferir dimensões, sem confirmar ou atribuir IDs."""
     a, b = agora
     if a not in destinos or b not in destinos:
         return None
@@ -193,15 +202,8 @@ def continuacao_direta(agora, destinos):
         return None
     p, q = opcoes
     for x, y in ((p, q), (q, p)):
-        if a not in opcoes[x] or b not in opcoes[y]:
-            continue
-        # As duas diretas precisam ser estritamente mais curtas que cada
-        # alternativa candidata. Um empate não determina a continuação.
-        maior = max(dist(a.xy, x.xy), dist(b.xy, y.xy))
-        if (a in opcoes[y] and ate_px(dist(a.xy, y.xy), maior)
-                or b in opcoes[x] and ate_px(dist(b.xy, x.xy), maior)):
-            continue
-        return x, y
+        if a in opcoes[x] and b in opcoes[y] and diretas_mais_curtas(a, b, x, y, opcoes):
+            return x, y
     return None
 
 

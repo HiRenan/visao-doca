@@ -1,7 +1,7 @@
 """O índice na lista de cada PTS identifica a pessoa apenas no gabarito."""
 
 import json
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -21,6 +21,12 @@ def distintas(*xs):
 
 def par(xa, xb, la=24, lb=36, ha=100, hb=100):
     return [pessoa(xa, 350, ha, la), pessoa(xb, 350, hb, lb)]
+
+
+def escalas_distintas(x, y, sentido, larguras=(88, 16)):
+    # Espelho em x = 600, na borda da mesa.
+    return [pessoa(600 + sentido * (x - 600), y, 310, larguras[0]),
+            pessoa(600 + sentido * 8, 350, 48, larguras[1])]
 
 
 def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300), *, inicio=None):
@@ -464,6 +470,66 @@ class TestDuplas(unittest.TestCase):
             for gerar, n in ((caixas, 0), (par, validos)):
                 serie = [(100 * i, gerar(700 + i * passo, 700 + distancia + i * passo)) for i in range(3)]
                 self.conferir(serie, 300, (n, 4 - n, 0, 0))
+
+    def conferir_trechos_da_dupla(self, limites, *ids_na_mesa):
+        visitas = []
+        for i, (inicio, fim) in enumerate(pairwise(limites)):
+            visitas.extend((f"r{2 * i + n}", inicio, fim) for n in ids_na_mesa)
+            for a in self.amostras:
+                if inicio <= a["pts"] < fim:
+                    motivo = "novo" if inicio == 0 else "ambiguo"
+                    if a["pts"] > inicio:
+                        motivo = "continuo"
+                    self.assertEqual([(p["rastro_id"], p["vinculo"]) for p in a["pessoas"]],
+                                     [(f"r{2 * i + n}", motivo) for n in (1, 2)])
+        self.assertEqual([(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in self.mesa], visitas)
+        self.assertEqual(self.por_rastro, {r: (fim - inicio) / 1000 for r, inicio, fim in visitas})
+
+    def test_distancia_estrita_no_passo_atual_e_no_apoio_seguinte(self):
+        # Em x = 599, o novo ponto está a 15 px das duas origens.
+        for passo, sentido, x in product((1, 2), (1, -1), (598.9999, 599, 599.0001)):
+            antes = escalas_distintas(590, 350, sentido)
+            depois = escalas_distintas(x, 362, sentido)
+            comum = None
+            for evento, fim, ligadas in (("mesmas", depois, (4, 0, 0, 0)),
+                                         ("troca", depois[::-1], (2, 0, 2, 2)),
+                                         ("substituicao", [depois[0], None, depois[1]], (3, 0, 1, 0))):
+                with self.subTest(passo=passo, sentido=sentido, x=x, evento=evento):
+                    serie = [(i * 100, antes if i < passo else fim) for i in range(3)]
+                    quebras = 3 if evento == "substituicao" else 4
+                    self.conferir(serie, 300, ligadas if x < 599 else (0, quebras, 0, 0))
+                    self.conferir_trechos_da_dupla((0, 300) if x < 599 else (0, 100, 200, 300),
+                                                   2 if sentido == 1 else 1)
+                    if comum is None:
+                        comum = self.amostras
+                    self.assertEqual(self.amostras, comum)
+
+    def test_distancia_indeterminada_nao_veta_passo_com_apoio_anterior(self):
+        larguras = (((88, 16), (94, 16)), ((32, 33), (33, 32)), ((88, 16), (88, 16)))
+        for sentido, x, t, (antes, depois) in product((1, -1), (598.9999, 599, 599.0001), (400, 401), larguras):
+            with self.subTest(sentido=sentido, x=x, t=t, larguras=(antes, depois)):
+                a = escalas_distintas(590, 350, sentido, antes)
+                b = escalas_distintas(x, 362, sentido, depois)
+                if x < 599 and antes != depois:
+                    limites = (0, 250, t, 500)
+                elif x < 599 and t == 400:
+                    limites = (0, 500)
+                else:
+                    limites = (0, t, 500)
+                quebras = 2 * (len(limites) - 2)
+                self.conferir([(0, a), (125, a), (250, a), (t, b)], 500, (6 - quebras, quebras, 0, 0), hz=8)
+                # No espelho, a caixa larga de 88 px começa antes da menor na ordem das caixas.
+                self.conferir_trechos_da_dupla(limites, 1 if sentido == -1 and antes[0] == 88 else 2)
+
+    def test_distancia_estrita_com_origens_verticais_e_percurso_inverso(self):
+        a = [pessoa(620, 375, 370, 18), pessoa(620, 397, 56, 28)]
+        # Em y = 386 há empate. Um desvio de 1e-12 px ainda está na precisão de ate_px.
+        for y, n in ((385.9999, 4), (386 - 1e-12, 0), (386, 0), (386.0001, 0)):
+            b = [pessoa(634, y, 370, 18), a[1]]
+            for inicio, fim in ((a, b), (b, a)):
+                with self.subTest(y=y, volta=inicio is b):
+                    self.conferir([(0, inicio), (100, inicio), (200, fim)], 300, (n, 4 - n, 0, 0))
+                    self.conferir_trechos_da_dupla((0, 300) if n else (0, 100, 200, 300), 1, 2)
 
     def test_deslocamento_de_cada_integrante_nos_dois_sentidos(self):
         for indice in (0, 1):
