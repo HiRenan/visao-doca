@@ -1,10 +1,10 @@
 """Associação geométrica e intervalos de presença nas zonas físicas calibradas."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import chain, pairwise
-from math import dist, fsum, isclose
+from math import dist, fsum, hypot, isclose
 
 from .geometria import ZONAS, dentro
 
@@ -12,6 +12,10 @@ from .geometria import ZONAS, dentro
 FALHA_S = Fraction(1, 2)
 RAIO = 0.5
 RAIO_RETOMADA = 0.2
+PASSO_DUPLA_S = Fraction(3, 20)
+RAIO_DUPLA = 0.05
+SEPARACAO_DUPLA = 0.30
+VARIACAO_TAMANHO = 0.05
 BLOCO_S = Fraction(1, 2)
 POUCO = 0.05
 DESLOCAMENTO = 0.15
@@ -49,24 +53,52 @@ def intervalo(inicio, fim, escala):
     }
 
 
-@dataclass(slots=True)
+# Cada detecção é distinta, mesmo quando o produtor admite caixas iguais.
+@dataclass(slots=True, eq=False)
 class Ponto:
     pts: int
     fim: int | Fraction
-    xy: tuple[float, float]
+    x_normalizado: float
+    y_normalizado: float
+    quadro_px: tuple[int, int]
     altura: float
+    largura: float
     zonas: set[tuple[str, str]]
+
+    @property
+    def xy(self):
+        largura, altura = self.quadro_px
+        return self.x_normalizado * largura, self.y_normalizado * altura
+
+    def distancia_px(self, outro):
+        # Na associação, escale as diferenças para preservar empates e
+        # candidatos no limite do raio mesmo abaixo de um pixel.
+        largura, altura = self.quadro_px
+        return hypot((self.x_normalizado - outro.x_normalizado) * largura,
+                     (self.y_normalizado - outro.y_normalizado) * altura)
+
+    def candidato(self, ponto):
+        raio = RAIO if self.fim == ponto.pts else RAIO_RETOMADA
+        return ate_px(self.distancia_px(ponto), raio * min(self.altura, ponto.altura))
+
+
+@dataclass(slots=True)
+class Dupla:
+    """Última disputa resolvida, com a ordem vista a partir deste rastro."""
+
+    pts: int
+    parceiro: str
+    ordem: tuple[int, int]
 
 
 @dataclass
 class Rastro:
     id: str
     pontos: list[Ponto] = field(default_factory=list)
+    dupla: Dupla | None = None
 
-    def candidato(self, ponto):
-        ultimo = self.pontos[-1]
-        raio = RAIO if ultimo.fim == ponto.pts else RAIO_RETOMADA
-        return ate_px(dist(ultimo.xy, ponto.xy), raio * min(ultimo.altura, ponto.altura))
+    def confirmou_com(self, outro, pts):
+        return self.dupla is not None and self.dupla.pts == pts and self.dupla.parceiro == outro.id
 
     def resumo(self):
         passos = [dist(a.xy, b.xy) for a, b in pairwise(self.pontos) if a.fim == b.pts]
@@ -76,45 +108,220 @@ class Rastro:
         }
 
 
-def associar(ativos, rastros, pts, pontos, tolerancia):
+def opcoes(origens, pontos):
+    candidatos = {p: [o for o in origens if o.candidato(p)] for p in pontos}
+    usos = Counter(o for lista in candidatos.values() for o in lista)
+    return candidatos, usos
+
+
+def pares_unicos(candidatos, usos):
+    return {p: lista[0] for p, lista in candidatos.items()
+            if len(lista) == 1 and usos[lista[0]] == 1}
+
+
+def separados(a, b):
+    return ate_px(SEPARACAO_DUPLA * min(a.altura, b.altura), a.distancia_px(b))
+
+
+def diretas_mais_curtas(a, b, p, q, candidatos):
+    # As alturas de referência podem ser diferentes. Compare também em pixels
+    # a maior direta com cada cruzada candidata, sem aceitar empates.
+    maior = max(a.distancia_px(p), b.distancia_px(q))
+    return not (a in candidatos[q] and ate_px(a.distancia_px(q), maior)
+                or b in candidatos[p] and ate_px(b.distancia_px(p), maior))
+
+
+def duplas(candidatos, usos, passo):
+    """Duas origens e dois destinos exclusivos, com ambas as alternativas distantes."""
+    grupos = defaultdict(list)
+    for p, origens in candidatos.items():
+        if len(origens) == 2 and all(usos[o] == 2 and o.fim == p.pts and p.pts - o.pts <= passo
+                                    for o in origens):
+            grupos[tuple(origens)].append(p)
+    for (a, b), destinos in grupos.items():
+        if len(destinos) != 2 or not separados(a, b) or not separados(*destinos):
+            continue
+        for p, q in (destinos, destinos[::-1]):
+            if (ate_px(a.distancia_px(p), RAIO_DUPLA * min(a.altura, p.altura))
+                    and ate_px(b.distancia_px(q), RAIO_DUPLA * min(b.altura, q.altura))
+                    and separados(a, q) and separados(b, p)
+                    and diretas_mais_curtas(a, b, p, q, candidatos)):
+                yield (a, b), (p, q)
+                break
+
+
+def ordem(x, y):
+    if isclose(x, y, rel_tol=1e-12):
+        return 0
+    return 1 if x > y else -1
+
+
+def ordem_dimensoes(dupla):
+    a, b = dupla
+    return ordem(a.largura, b.largura), ordem(a.altura, b.altura)
+
+
+def combinar_ordens(anterior, atual):
+    # Uma inversão apenas veta o par proposto. Um empate conserva a ordem conhecida.
+    largura, altura = anterior
+    nova_largura, nova_altura = atual
+    if largura * nova_largura < 0 or altura * nova_altura < 0:
+        return None
+    return nova_largura or largura, nova_altura or altura
+
+
+def ordem_anterior(a, b):
+    # Consulte só a história comum dos dois IDs. Um trecho de pares únicos pode
+    # conter empates, mas não serve de apoio temporal para uma nova disputa.
+    largura, altura = ordem_dimensoes((a.pontos[-1], b.pontos[-1]))
+    if largura and altura:
+        return largura, altura
+    fim = a.pontos[-1].fim
+    for p, q in zip(reversed(a.pontos), reversed(b.pontos)):
+        if p.pts != q.pts or p.fim != fim or q.fim != fim:
+            break
+        if a.confirmou_com(b, p.pts):
+            return largura or a.dupla.ordem[0], altura or a.dupla.ordem[1]
+        if (a.dupla and a.dupla.pts == p.pts) or (b.dupla and b.dupla.pts == p.pts):
+            # Um deles já estava em outra dupla.
+            break
+        largura = largura or ordem(p.largura, q.largura)
+        altura = altura or ordem(p.altura, q.altura)
+        if largura and altura:
+            break
+        fim = p.pts
+    return largura, altura
+
+
+def distintas(dupla):
+    # Em pelo menos um eixo, as faixas de ±5% das duas medidas não se tocam.
+    a, b = dupla
+    return any(not ate_px(abs(x - y), VARIACAO_TAMANHO * (x + y))
+               for x, y in ((a.largura, b.largura), (a.altura, b.altura)))
+
+
+def estaveis(antes, agora):
+    return all(ate_px(abs(x - y), VARIACAO_TAMANHO * min(x, y))
+               for a, b in zip(antes, agora)
+               for x, y in ((a.largura, b.largura), (a.altura, b.altura)))
+
+
+def continuacao_direta(agora, destinos):
+    """Correspondência só para conferir dimensões, sem confirmar ou atribuir IDs."""
+    a, b = agora
+    if a not in destinos or b not in destinos:
+        return None
+    opcoes = destinos[a] | destinos[b]
+    if len(opcoes) != 2 or any(o not in agora for origens in opcoes.values() for o in origens):
+        return None
+    p, q = opcoes
+    for x, y in ((p, q), (q, p)):
+        if a in opcoes[x] and b in opcoes[y] and diretas_mais_curtas(a, b, x, y, opcoes):
+            return x, y
+    return None
+
+
+def passo_seguinte(ausentes, pontos, seguintes, tolerancia, passo):
+    if not seguintes or pontos[0].fim != seguintes[0].pts:
+        return {}, {}
+    # Também competem os rastros sem caixa agora que podem ser retomados lá.
+    retomaveis = [o for o in ausentes if seguintes[0].pts - o.fim <= tolerancia]
+    candidatos, usos = opcoes(retomaveis + pontos, seguintes)
+    # Com mais de dois destinos a continuação já é indeterminada. O índice
+    # guarda até dois por origem, cada um com a lista original de concorrentes.
+    destinos = defaultdict(dict)
+    for p, origens in candidatos.items():
+        for o in origens:
+            if usos[o] <= 2:
+                destinos[o][p] = origens
+    apoio = {}
+    for agora, depois in duplas(candidatos, usos, passo):
+        apoio[agora] = depois
+        apoio[agora[::-1]] = depois[::-1]
+    return apoio, destinos
+
+
+def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
     # O fim do último passo sustentado é a primeira falha, se o rastro sumiu.
-    disponiveis = [r for r in ativos if pts - r.pontos[-1].fim <= tolerancia]
-    candidatos = [[r for r in disponiveis if r.candidato(p)] for p in pontos]
-    usos = Counter(r.id for opcoes in candidatos for r in opcoes)
+    disponiveis = {p: r for p, r in ativos.items() if pts - p.fim <= tolerancia}
+    candidatos, usos = opcoes(disponiveis, pontos)
     # Quem disputou uma associação não pode reaparecer após o cruzamento.
-    ativos = [r for r in disponiveis if not usos[r.id]]
+    ativos = {p: r for p, r in disponiveis.items() if not usos[p]}
+    escolhidos = pares_unicos(candidatos, usos)
+    futuras = None
+    for antes, agora in duplas(candidatos, usos, passo):
+        if not distintas(antes) or not distintas(agora) or not estaveis(antes, agora):
+            continue
+        a, b = (disponiveis[p] for p in antes)
+        dimensoes = ordem_dimensoes(agora)
+        # Uma inversão ou o empate de uma dimensão antes distinta interrompe
+        # os dois IDs agora, mesmo se a ordem voltar no próximo passo.
+        if combinar_ordens(ordem_anterior(a, b), dimensoes) != dimensoes:
+            continue
+        if futuras is None:
+            futuras, destinos = passo_seguinte(ativos, pontos, seguintes, tolerancia, passo)
+        depois = futuras.get(agora)
+        if depois is None:
+            if not a.confirmou_com(b, antes[0].pts):
+                continue
+            depois = continuacao_direta(agora, destinos)
+        if depois is not None:
+            # Uma continuação em disputa pode contradizer o tamanho mesmo
+            # sem dar apoio. Em dois pares únicos só a inversão serve de veto.
+            disputa = any(len(destinos[o]) > 1 for o in agora)
+            if disputa and (not distintas(depois) or not estaveis(agora, depois)):
+                continue
+            if combinar_ordens(dimensoes, ordem_dimensoes(depois)) is None:
+                continue
+        escolhidos.update(zip(agora, antes))
+        a.dupla = Dupla(pts, b.id, dimensoes)
+        b.dupla = Dupla(pts, a.id, (-dimensoes[0], -dimensoes[1]))
+
     vinculos = []
-    for ponto, opcoes in zip(pontos, candidatos):
-        if len(opcoes) == 1 and usos[opcoes[0].id] == 1:
-            rastro = opcoes[0]
-            motivo = "continuo" if rastro.pontos[-1].fim == pts else "retomado"
+    for ponto, origens in candidatos.items():
+        if ponto in escolhidos:
+            origem = escolhidos[ponto]
+            rastro = disponiveis[origem]
+            motivo = "continuo" if origem.fim == pts else "retomado"
+            if motivo == "retomado":
+                rastro.dupla = None
         else:
             rastro = Rastro(f"r{len(rastros) + 1}")
             rastros.append(rastro)
-            motivo = "ambiguo" if opcoes else "novo"
+            motivo = "ambiguo" if origens else "novo"
         rastro.pontos.append(ponto)
-        ativos.append(rastro)
+        ativos[ponto] = rastro
         vinculos.append((rastro.id, motivo))
     return ativos, iter(vinculos)
 
 
-def acompanhar(observacoes, rastros):
-    a = observacoes.amostragem
-    largura, altura = observacoes.meta["video"]["quadro_px"]
-    maximo = intervalo_maximo(a)
-    tolerancia = FALHA_S * a.escala
-    ativos = []
-    amostras = chain(observacoes.amostras(), [(a.fim, [])])
-    for (pts, pessoas), (proximo, _) in pairwise(amostras):
-        lacuna = proximo - pts > maximo
-        fim = pts if lacuna else proximo
+def posicoes(observacoes):
+    quadro = tuple(observacoes.meta["video"]["quadro_px"])
+    largura, altura = quadro
+    for pts, pessoas in observacoes.amostras():
         pessoas.sort(key=lambda p: p["caixa"])
         pontos = [
-            Ponto(pts, fim, (p["posicao"][0] * largura, p["posicao"][1] * altura),
-                  p["altura"] * altura, {(d, z) for d, nomes in p["zonas"].items() for z in nomes})
+            Ponto(pts, pts, *p["posicao"], quadro,
+                  p["altura"] * altura, (p["caixa"][2] - p["caixa"][0]) * largura,
+                  {(d, z) for d, nomes in p["zonas"].items() for z in nomes})
             for p in pessoas if not p["cortada"]
         ]
-        ativos, vinculos = associar(ativos, rastros, pts, pontos, tolerancia)
+        yield pts, pessoas, pontos
+
+
+def acompanhar(observacoes, rastros):
+    a = observacoes.amostragem
+    maximo = intervalo_maximo(a)
+    tolerancia = FALHA_S * a.escala
+    passo = PASSO_DUPLA_S * a.escala
+    ativos = {}
+    amostras = chain(posicoes(observacoes), [(a.fim, [], [])])
+    for (pts, pessoas, pontos), (proximo, _, seguintes) in pairwise(amostras):
+        lacuna = proximo - pts > maximo
+        if not lacuna:
+            for ponto in pontos:
+                ponto.fim = proximo
+        ativos, vinculos = associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo)
         sinais = []
         for p in pessoas:
             identificador, motivo = (None, "posicao_incerta") if p["cortada"] else next(vinculos)
