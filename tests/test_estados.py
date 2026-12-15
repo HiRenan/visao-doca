@@ -1,8 +1,9 @@
 from importlib.util import find_spec
+from itertools import combinations
 import unittest
 
 from visao_doca import ErroProcessamento
-from visao_doca.estados import decidir
+from visao_doca.estados import decidir, juntas_distribuidas
 from visao_doca.geometria import Transformacao
 from visao_doca.intervalos import Leitura, resumir
 from visao_doca.video import Faixa
@@ -234,6 +235,38 @@ class TestSinais(unittest.TestCase):
                 with self.subTest(vao=vao, base_independente=base):
                     leitura, _ = painel(vao, (16, 34, 61, 82), base)
                     self.assertEqual(leitura.porta, "fechada" if base else "inconclusiva")
+
+    def test_juntas_proximas_preservam_qualquer_distribuicao_possivel(self):
+        import numpy as np
+        from visao_doca.sinais_doca import painel
+
+        for centros in (
+            (), (11, 27), (11, 27, 48), (11, 27, 41, 48), (11, 27, 42, 48),
+            (21, 36, 53, 59), (11, 18, 25, 32, 38, 41, 44, 48),
+            (7, 25, 49), (8, 14, 45), (8, 15, 44), (8, 15, 45),
+            (10, 38, 45), (10, 39, 45), (11, 38, 45),
+            (44, 51, 83), (45, 52, 83), (30, 49, 84),
+        ):
+            with self.subTest(centros=centros):
+                existe = any(
+                    8 <= a < 45 <= c <= 83 and b - a >= 7 and c - b >= 7 and c - a >= 35
+                    for a, b, c in combinations(centros, 3)
+                )
+                mascara = np.zeros((100, 100), dtype=bool)
+                mascara[91, 3:97] = True
+                for i, y in enumerate(centros):
+                    mascara[y, 3:97] = True
+                    mascara[y, 20:20 + i] = False  # Apoio central distinto por linha.
+                sinais = painel(mascara)
+                self.assertEqual(sinais["bases_y"], [91])
+                for chave in ("juntas_y", "juntas_laterais_y"):
+                    juntas = sinais[chave]
+                    self.assertTrue(all(y in centros and 8 <= y <= 83 for y in juntas))
+                    self.assertTrue(all(b - a >= 7 for a, b in zip(juntas, juntas[1:])))
+                    self.assertEqual(juntas_distribuidas(juntas), existe)
+                self.assertEqual(sinais["apoio_juntas_laterais"], [
+                    [1, mascara[y, 20:80].mean(), 1] for y in sinais["juntas_laterais_y"]
+                ])
 
     def test_placa_sobre_painel_preserva_conflito_em_outra_projecao(self):
         import numpy as np

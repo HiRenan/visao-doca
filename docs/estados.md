@@ -96,6 +96,8 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 
 Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela linha central, arredondada para baixo. Um centro na linha 84 fica fora das duas regiões. O apoio bruto na base pode ser alto mesmo sem uma faixa própria de fechamento. Uma pequena mudança de projeção perto desse limite pode deixar um painel completo inconclusivo.
 
+Nas juntas completas e nas laterais, o ensaio percorre os centros de 8 a 83 de cima para baixo. Mantém o primeiro e escolhe cada próximo a pelo menos sete linhas do anterior. Se encontrar três ou mais, usa o maior centro elegível como última junta. Assim preserva o espaçamento e cobre a maior extensão possível. Se existir uma trinca válida entre os centros medidos, a distribuição será reconhecida. Essa garantia só vale depois de separar as faixas. Marcas que se fundem na imagem podem formar um único centro.
+
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
 
 ### Quando uma obstrução simula abertura
@@ -104,13 +106,17 @@ Uma obstrução pode esconder o centro do painel e produzir as duas arestas conv
 
 Confira estes campos de `medidas.painel` no mesmo quadro do candidato.
 
-- `juntas_y` e `bases_y` dão as posições das faixas com apoio nas três regiões. Uma faixa lateral que contém uma dessas posições de base fica fora da contagem de juntas laterais.
+- `juntas_y` e `bases_y` dão as posições das faixas com apoio nas três regiões na mesma linha após aplicar a tolerância. Uma faixa lateral que contém uma dessas posições de base fica fora da contagem de juntas laterais.
 - `juntas_laterais_y` registra as linhas com apoio de pelo menos 75% dos dois lados, a até uma célula do centro de cada faixa lateral. Isso evita combinar máximos de alturas diferentes ou apenas as pontas de faixas desalinhadas.
 - `apoio_juntas_laterais` traz, na mesma ordem, as frações de apoio à esquerda, no centro e à direita. No controle de passagem sobre o painel, em 1,3 s, a junta na linha 35 teve 100%, 38,3% e 100%. As seis juntas laterais continuaram alinhadas e a base permaneceu na linha 91.
 
 Para reproduzir esse controle, rode `python -m unittest discover -s tests -p "test_ensaio_estados.py" -k passagem_sobre_painel -v`. Na sequência de 27 quadros, a porta está fechada de 0 a 1 s e de 1,7 a 2,7 s, com confirmações em 0,5 e 2,2 s. Nos sete quadros cobertos, `candidato.porta` e a `porta` do intervalo ficam inconclusivas por conflito. O início do trecho é 1 s. O início da evidência de porta e as duas confirmações ficam nulos. Confira esses campos e o motivo, pois os mesmos 21 000 passos em `inconclusivo` também seriam possíveis com abertura confirmada e veículo incerto.
 
-Uma linha na base, uma junta isolada ou faixas desalinhadas não bastam para esse conflito. Há dois limites visuais. Com a base oculta, uma obstrução ainda pode simular abertura. Em um vão realmente aberto, marcas alinhadas nas duas paredes e uma linha contínua na base podem levar à abstenção.
+Para testar uma marca próxima da última junta, use o mesmo comando com `-k marca_perto_da_ultima_junta`. Dos centros 11, 27, 42 e 48, o ensaio conserva 11, 27 e 48. As linhas 42 e 48 estão a apenas seis células uma da outra. A linha 48 permite cruzar a linha 45 e atingir 37 células de extensão. Com a marca só nas laterais ou em toda a largura, a passagem continua inconclusiva por conflito e os vinte quadros descobertos continuam fechados.
+
+**Limites do alinhamento.** Só as juntas laterais exigem proximidade dos centros de cada lado. Nas completas, as pontas de faixas desencontradas podem se sobrepor após a tolerância. Em um controle com base e quatro barras, deslocar os trechos centrais duas linhas para baixo e os direitos cinco produziu `juntas_y=[14,29,49,68]` e `juntas_laterais_y=[]`. Houve falso fechamento por 0,8 s no fundo liso e conflito com o piso em perspectiva.
+
+Uma linha na base ou uma junta isolada não basta para o conflito lateral. Com a base oculta, uma obstrução ainda pode simular abertura. Em um vão realmente aberto, marcas alinhadas nas duas paredes e uma linha contínua na base podem levar à abstenção. Nos controles com marcas próximas, o tempo de abertura reconhecido caiu de 4,8 s para 2,4 s tanto no pátio quanto no piso sem contexto. Os 2,4 s com base visível ficaram inconclusivos em cada cena.
 
 ### Quando o fundo fornece evidência de pátio livre
 
@@ -128,8 +134,8 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 | Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
 | --- | --- | ---: | ---: | ---: |
-| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,59 s | 0,42 s | 126 441 bytes |
-| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,73 s | 0,48 s | 167 617 bytes |
-| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,49 s | 0,27 s | 57 023 bytes |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,66 s | 0,44 s | 126 441 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,70 s | 0,58 s | 167 617 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,48 s | 0,25 s | 57 023 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

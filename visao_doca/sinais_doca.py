@@ -96,10 +96,15 @@ def centros_faixas(linhas, bases_ocupadas=()):
 
 
 def juntas_painel(centros):
+    elegiveis = [y for y in centros if 8 <= y <= 83]
     juntas = []
-    for y in centros:
-        if 8 <= y <= 83 and (not juntas or y - juntas[-1] >= 7):
+    for y in elegiveis:
+        if not juntas or y - juntas[-1] >= 7:
             juntas.append(y)
+    # Os centros vêm em ordem. Avançar só a última junta maximiza
+    # a extensão sem reduzir o espaço entre as juntas escolhidas.
+    if len(juntas) >= 3:
+        juntas[-1] = elegiveis[-1]
     return juntas
 
 

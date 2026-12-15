@@ -142,34 +142,59 @@ class TestEvidencia(unittest.TestCase):
         for nome, bloco in (("original", figuras), ("curta", figuras[2:4]),
                             ("longa", figuras * 4), ("clara", claras)):
             with self.subTest(cena=nome):
-                quadros, resumo = self.medir([painel] * 10 + bloco + [painel] * 10)
-                candidatos = [q["candidato"] for q in quadros]
-                volta = 30000 + len(bloco) * 3000
-                self.assertEqual(resumo["estado_pts"]["fechada"], 60000)
-                self.assertEqual(resumo["estado_pts"]["inconclusivo"], volta - 30000)
-                self.assertEqual([q["porta"] for q in candidatos],
-                                 ["fechada"] * 10 + ["inconclusiva"] * len(bloco) + ["fechada"] * 10)
-                self.assertTrue(all(q["veiculo"] is None for q in candidatos))
-                antes, durante, depois = resumo["intervalos"]
-                for trecho, inicio, fim, porta, estado, inicio_porta, confirmacao in (
-                    (antes, 0, 30000, "fechada", "fechada", 0, 15000),
-                    (durante, 30000, volta, "inconclusiva", "inconclusivo", None, None),
-                    (depois, volta, volta + 30000, "fechada", "fechada", volta, volta + 15000),
-                ):
-                    self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (inicio, fim))
-                    self.assertEqual((trecho["porta"], trecho["estado"]), (porta, estado))
-                    self.assertEqual(trecho["inicio_porta_pts"], inicio_porta)
-                    self.assertEqual(trecho["confirmacao_porta_pts"], confirmacao)
-                    self.assertIsNone(trecho["veiculo"])
-                    self.assertIsNone(trecho["confirmacao_veiculo_pts"])
-                self.assertIn("Conflito", durante["motivo"])
-                for quadro in quadros[10:-10]:
-                    self.assertEqual(quadro["candidato"]["motivo"], durante["motivo"])
-                    sinais = quadro["medidas"]["painel"]
-                    self.assertEqual(sinais["juntas_laterais_y"], [11, 23, 35, 48, 61, 74])
-                    self.assertEqual(sinais["bases_y"], [91])
-                    self.assertEqual(len(sinais["apoio_juntas_laterais"]), 6)
-                    self.assertLess(len(sinais["juntas_y"]), 3)
+                self.conferir_conflito_no_painel(painel, bloco, [11, 23, 35, 48, 61, 74], 91)
+
+    def test_marca_perto_da_ultima_junta_preserva_fechamento_e_conflito(self):
+        from PIL import Image, ImageDraw
+
+        vertices = [(41, 9), (59, 9), (59, 51), (80, 86), (20, 86), (41, 51)]
+        for inteira in (False, True):
+            with self.subTest(marca_inteira=inteira):
+                painel = Image.new("RGB", (400, 640), (148,) * 3)
+                desenho = ImageDraw.Draw(painel)
+                for y, tom in ((12, 62), (28, 152), (49, 52), (91, 160)):
+                    desenho.rectangle((0, round(y * 6.4), 399, 639), fill=(tom,) * 3)
+                # A marca acrescenta a linha 42 a seis células da junta em 48.
+                faixas = [(0, 399)] if inteira else [(0, 80), (320, 399)]
+                for x0, x1 in faixas:
+                    desenho.rectangle((x0, round(43 * 6.4), x1, round(49 * 6.4) - 1), fill=(199,) * 3)
+                bloco = []
+                for passo in range(-3, 4):
+                    imagem = painel.copy()
+                    placa = [(round((x + passo / 2) * 4), round(y * 6.4)) for x, y in vertices]
+                    ImageDraw.Draw(imagem).polygon(placa, fill=(93,) * 3)
+                    bloco.append(imagem)
+                self.conferir_conflito_no_painel(painel, bloco, [11, 27, 48], 90)
+
+    def conferir_conflito_no_painel(self, painel, bloco, juntas, base):
+        quadros, resumo = self.medir([painel] * 10 + bloco + [painel] * 10)
+        candidatos = [q["candidato"] for q in quadros]
+        volta = 30000 + len(bloco) * 3000
+        self.assertEqual(resumo["estado_pts"]["fechada"], 60000)
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], volta - 30000)
+        self.assertEqual([q["porta"] for q in candidatos],
+                         ["fechada"] * 10 + ["inconclusiva"] * len(bloco) + ["fechada"] * 10)
+        self.assertTrue(all(q["veiculo"] is None for q in candidatos))
+        antes, durante, depois = resumo["intervalos"]
+        for trecho, inicio, fim, porta, estado, inicio_porta, confirmacao in (
+            (antes, 0, 30000, "fechada", "fechada", 0, 15000),
+            (durante, 30000, volta, "inconclusiva", "inconclusivo", None, None),
+            (depois, volta, volta + 30000, "fechada", "fechada", volta, volta + 15000),
+        ):
+            self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (inicio, fim))
+            self.assertEqual((trecho["porta"], trecho["estado"]), (porta, estado))
+            self.assertEqual(trecho["inicio_porta_pts"], inicio_porta)
+            self.assertEqual(trecho["confirmacao_porta_pts"], confirmacao)
+            self.assertIsNone(trecho["veiculo"])
+            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+        self.assertIn("Conflito entre arestas convergentes e juntas laterais", durante["motivo"])
+        for quadro in quadros[10:-10]:
+            self.assertEqual(quadro["candidato"]["motivo"], durante["motivo"])
+            sinais = quadro["medidas"]["painel"]
+            self.assertEqual(sinais["juntas_laterais_y"], juntas)
+            self.assertEqual(sinais["bases_y"], [base])
+            self.assertEqual(len(sinais["apoio_juntas_laterais"]), len(juntas))
+            self.assertLess(len(sinais["juntas_y"]), 3)
 
     def test_silhueta_e_transicao_isolada_preservam_abertura_sem_confirmar_veiculo(self):
         from PIL import ImageDraw
