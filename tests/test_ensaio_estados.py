@@ -77,6 +77,22 @@ class TestEvidencia(unittest.TestCase):
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"]["candidato"] for q in quadros], resumo
 
+    def conferir_abertura_sem_contexto(self, imagens):
+        candidatos, resumo = self.medir(imagens)
+        duracao = len(imagens) * 3000
+        self.assertEqual(resumo["estado_pts"]["aberta_sem_veiculo"], 0)
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], duracao)
+        self.assertEqual(resumo["intervalos"][0]["inicio_pts"], 0)
+        self.assertEqual(resumo["intervalos"][-1]["fim_pts"], duracao)
+        for item in candidatos + resumo["intervalos"]:
+            self.assertEqual(item["porta"], "aberta")
+            self.assertIsNone(item["veiculo"])
+        for trecho in resumo["intervalos"]:
+            self.assertEqual(trecho["inicio_porta_pts"], 0)
+            self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
+            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+        return candidatos
+
     def test_uma_transicao_na_fronteira_nao_fecha_o_painel(self):
         from PIL import Image, ImageDraw
 
@@ -110,18 +126,43 @@ class TestEvidencia(unittest.TestCase):
         faixa = fundo.copy()
         ImageDraw.Draw(faixa).rectangle((0, 0, 639, 115), fill=(65,) * 3)
         imagens = [fundo] * 10 + passagem + [fundo] * 10 + [faixa] * 10 + [fundo] * 10
-        candidatos, resumo = self.medir(imagens)
-        self.assertEqual(resumo["estado_pts"]["aberta_sem_veiculo"], 0)
-        self.assertEqual(resumo["estado_pts"]["inconclusivo"], 141000)
-        for item in candidatos + resumo["intervalos"]:
-            self.assertEqual(item["porta"], "aberta")
-            self.assertIsNone(item["veiculo"])
+        candidatos = self.conferir_abertura_sem_contexto(imagens)
         for i in (10, 27):
             self.assertIn("contornos independentes", candidatos[i]["motivo"])
-        for trecho in resumo["intervalos"]:
-            self.assertEqual(trecho["inicio_porta_pts"], 0)
-            self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
-            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
+    def test_espacos_entre_bracos_e_tronco_nao_comprovam_patio_livre(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        def silhueta(fundo, dx, preencher, tom):
+            imagem = fundo.copy()
+            desenho = ImageDraw.Draw(imagem)
+            cor = (tom,) * 3
+
+            def ponto(x, y):
+                return round((x + dx) * imagem.width / 100), round(y * imagem.height / 100)
+
+            desenho.ellipse((ponto(42, 5), ponto(58, 20)), fill=cor)
+            desenho.rectangle((ponto(45, 16), ponto(55, 24)), fill=cor)
+            desenho.polygon([ponto(37, 19), ponto(63, 19), ponto(60, 53), ponto(40, 53)], fill=cor)
+            braco = [(38, 19), (32, 20), (12, 32), (38, 49), (42, 44), (20, 32), (39, 24)]
+            for lado in (1, -1):
+                desenho.polygon([ponto(50 + lado * (x - 50), y) for x, y in braco], fill=cor)
+            for x in (40, 52):
+                desenho.rectangle((ponto(x, 52), ponto(x + 8, 93)), fill=cor)
+            if preencher:
+                for x in (30, 70):
+                    ImageDraw.floodfill(imagem, ponto(x, 32), cor)
+            return imagem
+
+        for tamanho, preencher, ciclos, tom in (
+            ((400, 640), False, 1, 66), ((400, 640), True, 1, 66),
+            ((640, 400), False, 4, 66), ((400, 640), False, 1, 180),
+        ):
+            with self.subTest(tamanho=tamanho, preencher=preencher, ciclos=ciclos, tom=tom):
+                fundo = cena("duvida", tamanho, self.VAO)
+                passagem = [silhueta(fundo, k / 4, preencher, tom) for k in (0, 1, 2, 3, 4, 3, 2)]
+                self.conferir_abertura_sem_contexto([fundo] * 10 + passagem * ciclos + [fundo] * 10)
 
 
 @requer_video

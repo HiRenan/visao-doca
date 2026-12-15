@@ -54,7 +54,9 @@ Na doca A, a passagem entre 1,7 e 1,9 s encobre uma aresta. A abertura volta a s
 
 As nove cenas duram 1 s cada e usam outra projeção, espaçamento, cores e resolução. Ficaram separadas dos ajustes. O painel ocupou 1 s de porta fechada. Dos **8 s inconclusivos**, 5 s ainda tiveram abertura visível com veículo incerto. São o pátio, o baú, o baú com a lateral coberta, o piso sem contexto e o corredor com degrau. A porta ficou inconclusiva no painel obstruído, na moldura sem profundidade e no reflexo.
 
-O baú completo continuou sem confirmação. Perdeu-se também 1 s de pátio livre ao exigir contornos independentes. As bordas se unem nessa projeção. No primeiro quadro do pátio, o detalhe independente foi de 27,9%, 1,9% e 0% nos três terços. O pátio detalhado da doca A no primeiro exemplo manteve a leitura de abertura sem veículo.
+O baú completo continuou sem confirmação. Também se perdeu 1 s de pátio livre. Nessa projeção, as bordas se unem e parte do detalhe fica dentro de outros contornos. No primeiro quadro do pátio, o detalhe bruto foi de 27,9%, 26,5% e 21,0% nos três terços. O detalhe independente foi de 24,4%, 0% e 0%. O pátio detalhado da doca A no primeiro exemplo manteve a leitura de abertura sem veículo.
+
+O recorte influencia a separação das bordas na redução. Com o mesmo vídeo e os mesmos vértices, a leitura anterior reconheceu o pátio em um de seis recortes. Ao excluir contornos internos, esse único acerto também se perdeu. Com `area_util` igual a `[0.025, 0.02, 0.975, 1]` e redução para 640 × 371, o detalhe independente à esquerda caiu de 4,30% para 0,78% no primeiro quadro. Nos seis recortes, a porta continuou aberta nesse segundo.
 
 ### Quando o corredor parece um compartimento
 
@@ -94,9 +96,17 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 
 Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela linha central, arredondada para baixo. Um centro na linha 84 fica fora das duas regiões. O apoio bruto na base pode ser alto mesmo sem uma faixa própria de fechamento. Uma pequena mudança de projeção perto desse limite pode deixar um painel completo inconclusivo.
 
-Nas linhas 10 a 49, `detalhe_fundo` mede a fração de bordas em cada terço. Com as duas arestas até a base, 4% por terço já sinalizam conflito se também houver evidência de compartimento. Para concluir que o espaço está livre, `detalhe_independente` conta cada contorno conectado em um único terço. A busca percorre os oito vizinhos no vão interno inteiro, inclusive fora das linhas de medição. Só contam os pontos do terço com mais pontos daquele contorno na região medida. Empates ficam de fora. Assim, uma silhueta conectada ou uma faixa isolada não preenche os três terços. Bordas fragmentadas ainda podem simular detalhes separados.
-
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Quando o fundo fornece evidência de pátio livre
+
+Nas linhas 10 a 49, `detalhe_fundo` mede a fração bruta de bordas em cada terço. Com as duas arestas até a base, 4% por terço já sinalizam conflito se também houver evidência de compartimento. Para concluir ausência de veículo, `detalhe_independente` exige contornos expostos ao exterior.
+
+1. A medição agrupa as bordas pelos oito vizinhos no vão interno inteiro. Nas regiões sem bordas, só une vizinhos horizontais ou verticais. Assim, uma ligação diagonal fecha o contorno.
+2. Uma região sem bordas dá acesso ao exterior se alcançar pelo menos dois lados da grade interna. Um único lado pode completar o contorno de um objeto cortado pelo enquadramento. Conta como exposto o contorno que toca o limite da grade ou tem um ponto vizinho, na horizontal ou na vertical, de uma região com acesso ao exterior.
+3. Cada contorno exposto contribui só com os pontos do terço em que tem mais pontos nas linhas de medição. Empates ficam de fora.
+
+Nos testes, os espaços entre os braços e o tronco de uma silhueta e as marcas internas de uma placa deixaram de fornecer evidência independente. A porta permaneceu aberta com veículo incerto. **O recorte e a resolução ainda podem fragmentar uma obstrução.** Três tiras ligadas apenas nos 2% superiores do vão produziram as mesmas medidas que três tiras separadas. A ligação ficou na margem descartada de 3%. Houve 0,7 s de falsa ausência no vídeo de sete quadros a 10 Hz. Quando a ligação chegou a 6% da altura, o veículo ficou incerto. Uma borda pouco contrastada também pode desaparecer, e contornos de objetos distintos podem se unir na redução.
 
 ## Custo local
 
@@ -104,8 +114,8 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 | Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
 | --- | --- | ---: | ---: | ---: |
-| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,58 s | 0,38 s | 119 395 bytes |
-| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,70 s | 0,56 s | 159 066 bytes |
-| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,46 s | 0,28 s | 55 103 bytes |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,65 s | 0,45 s | 119 267 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,74 s | 0,55 s | 158 341 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,50 s | 0,33 s | 54 539 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

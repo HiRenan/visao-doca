@@ -128,6 +128,78 @@ class TestSinais(unittest.TestCase):
         self.assertEqual(unidos["detalhe_fundo"], separados["detalhe_fundo"])
         self.assertEqual(unidos["detalhe_independente"], [0, 0, 0])
 
+    def test_contornos_internos_so_contam_quando_expostos_ao_exterior(self):
+        import numpy as np
+        from visao_doca.sinais_doca import detalhes_fundo
+
+        bordas = np.zeros((100, 94), dtype=bool)
+        for x in (10, 40, 70):
+            bordas[12:47, x:x + 2] = True
+        expostos = detalhes_fundo(bordas)["detalhe_independente"]
+        self.assertGreater(min(expostos), 0.04)
+        # A moldura empata entre as laterais e fecha por uma diagonal no alto.
+        bordas[[5, 61], 1:93] = True
+        bordas[5:62, [1, 92]] = True
+        bordas[5, 1] = False
+        internos = detalhes_fundo(bordas)
+        self.assertEqual(internos["detalhe_independente"], [0, 0, 0])
+        bordas[5, 2] = False
+        abertos = detalhes_fundo(bordas)
+        self.assertEqual(abertos["detalhe_fundo"], internos["detalhe_fundo"])
+        self.assertEqual(abertos["detalhe_independente"], expostos)
+        # Se a moldura termina na base do recorte, a abertura inferior
+        # sozinha ainda pode pertencer ao interior de uma obstrução.
+        bordas[61] = False
+        bordas[61:97, [1, 92]] = True
+        dois_lados = detalhes_fundo(bordas)
+        self.assertEqual(dois_lados["detalhe_independente"], dois_lados["detalhe_fundo"])
+        bordas[5, 2] = True
+        self.assertEqual(detalhes_fundo(bordas)["detalhe_independente"], [0, 0, 0])
+
+    def test_placa_com_furos_ou_marcas_preserva_duvida_sobre_veiculo(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        vao = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        placa = cena("duvida", (400, 640), vao)
+        ImageDraw.Draw(placa).rectangle((40, 38, 360, 294), fill=(65,) * 3)
+        leitura, lisa = analisar(placa, vao)
+        self.assertEqual(leitura[:2], ("aberta", None))
+        faixa = Faixa(1000, 0, list(range(0, 700, 100)), 700)
+        for forma in ("elipse", "retângulo"):
+            for tom in (130, 200):
+                with self.subTest(forma=forma, tom=tom):
+                    imagem = placa.copy()
+                    desenho = ImageDraw.Draw(imagem)
+                    marcar = desenho.ellipse if forma == "elipse" else desenho.rectangle
+                    for x in (80, 200, 320):
+                        marcar((x - 24, 90, x + 24, 243), fill=(tom,) * 3)
+                    leitura, medidas = analisar(imagem, vao)
+                    self.assertNotEqual(medidas["detalhe_fundo"], lisa["detalhe_fundo"])
+                    self.assertEqual(leitura[:2], ("aberta", None))
+                    self.assertEqual(medidas["detalhe_independente"], lisa["detalhe_independente"])
+                    resumo = resumir(faixa, [leitura] * 7)
+                    self.assertEqual(resumo["estado_pts"]["inconclusivo"], 700)
+                    self.assertIsNone(resumo["intervalos"][0]["confirmacao_veiculo_pts"])
+
+    def test_ligacao_na_margem_descartada_nao_altera_as_medidas(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        vao = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        imagem = cena("duvida", (400, 640), vao)
+        desenho = ImageDraw.Draw(imagem)
+        for x in (56, 180, 304):
+            desenho.rectangle((x, 0, x + 40, 256), fill=(65,) * 3)
+        _, separadas = analisar(imagem, vao)
+        desenho.rectangle((56, 0, 344, 11), fill=(65,) * 3)
+        self.assertEqual(analisar(imagem, vao)[1], separadas)
+        # A ligação só fica visível quando alcança a área interna do vão.
+        desenho.rectangle((56, 0, 344, 37), fill=(65,) * 3)
+        leitura, unidas = analisar(imagem, vao)
+        self.assertEqual(unidas["detalhe_fundo"], separadas["detalhe_fundo"])
+        self.assertEqual(leitura[:2], ("aberta", None))
+
     def test_juntas_e_base_precisam_de_sinais_distintos(self):
         from PIL import Image, ImageDraw
         from cenas_docas import INCLINADO, RETO

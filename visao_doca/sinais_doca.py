@@ -101,36 +101,69 @@ def painel(horizontais):
     }
 
 
+def componentes(mascara, *, diagonais):
+    """Numere regiões conectadas, reservando zero para fora da máscara."""
+    # Cada trecho horizontal começa com um número próprio.
+    inicios = mascara.copy()
+    inicios[:, 1:] &= ~mascara[:, :-1]
+    trechos = np.cumsum(inicios).reshape(mascara.shape) * mascara
+    acima, abaixo = trechos[:-1], trechos[1:]
+    pares = [(acima, abaixo)]
+    if diagonais:
+        pares.extend([(acima[:, 1:], abaixo[:, :-1]), (acima[:, :-1], abaixo[:, 1:])])
+
+    # Basta um contato por sobreposição entre dois trechos de linhas vizinhas.
+    origens, destinos = [], []
+    for a, b in pares:
+        contato = (a != 0) & (b != 0)
+        contato[:, 1:] &= ~contato[:, :-1]
+        origens.append(a[contato])
+        destinos.append(b[contato])
+    origem, destino = np.concatenate(origens), np.concatenate(destinos)
+
+    # Una os grupos pelo menor número até todos os pares concordarem.
+    grupo = np.arange(inicios.sum() + 1)
+    while True:
+        a, b = grupo[origem], grupo[destino]
+        if np.array_equal(a, b):
+            return grupo[trechos]
+        np.minimum.at(grupo, np.maximum(a, b), np.minimum(a, b))
+        grupo = grupo[grupo]  # Encurte os caminhos até o representante.
+
+
+def bordas_externas(bordas):
+    # Quatro vizinhos impedem cruzar uma borda fechada pela diagonal.
+    regioes = componentes(~bordas, diagonais=False)
+    lados = np.zeros(regioes.max() + 1, dtype=int)
+    for lado in (regioes[0], regioes[-1], regioes[:, 0], regioes[:, -1]):
+        lados[np.unique(lado)] += 1
+    lados[0] = 0
+    # Um único lado pode completar o contorno de uma obstrução cortada.
+    # A moldura inclui as próprias bordas que chegam ao limite da grade.
+    exterior = np.pad(lados[regioes] >= 2, 1, constant_values=True)
+    return bordas & (
+        exterior[:-2, 1:-1] | exterior[2:, 1:-1]
+        | exterior[1:-1, :-2] | exterior[1:-1, 2:]
+    )
+
+
 def detalhes_fundo(bordas):
-    # Uma silhueta pode ocupar os três terços. Cada contorno conectado
-    # contribui apenas com os pontos do terço em que tem maior presença.
-    tercos = np.array_split(bordas[10:50], 3, axis=1)
-    independentes = [0, 0, 0]
-    largura = bordas.shape[1]
-    passo = largura + 2
-    # Siga os oito vizinhos no vão inteiro para não partir um contorno ao
-    # recortar o fundo. A margem impede ligar a última coluna à primeira.
-    pontos = set(np.flatnonzero(np.pad(bordas, 1)).tolist())
-    vizinhos = (-passo - 1, -passo, -passo + 1, -1, 1, passo - 1, passo, passo + 1)
-    while pontos:
-        pilha = [pontos.pop()]
-        contagem = [0, 0, 0]
-        while pilha:
-            ponto = pilha.pop()
-            y, x = divmod(ponto, passo)
-            if 10 <= y - 1 < 50:
-                contagem[3 * (x - 1) // largura] += 1
-            for deslocamento in vizinhos:
-                vizinho = ponto + deslocamento
-                if vizinho in pontos:
-                    pontos.remove(vizinho)
-                    pilha.append(vizinho)
-        maior = max(contagem)
-        if contagem.count(maior) == 1:
-            independentes[contagem.index(maior)] += maior
+    # Siga os contornos pelo vão interno inteiro antes de medir o fundo.
+    margem = 3
+    grade = bordas[margem:-margem]
+    contornos = componentes(grade, diagonais=True)
+    expostos = np.zeros(contornos.max() + 1, dtype=bool)
+    expostos[contornos[bordas_externas(grade)]] = True
+
+    tercos = np.array_split(contornos[10 - margem:50 - margem], 3, axis=1)
+    contagem = np.array([np.bincount(p.ravel(), minlength=len(expostos)) for p in tercos])
+    # Cada contorno exposto contribui apenas no terço em que predomina.
+    maiores = contagem == contagem.max(axis=0)
+    unicos = expostos & (maiores.sum(axis=0) == 1)
+    independentes = (contagem * maiores * unicos).sum(axis=1)
     return {
-        "detalhe_fundo": [float(parte.mean()) for parte in tercos],
-        "detalhe_independente": [n / parte.size for n, parte in zip(independentes, tercos)],
+        "detalhe_fundo": [float((p != 0).mean()) for p in tercos],
+        "detalhe_independente": [int(n) / p.size for n, p in zip(independentes, tercos)],
     }
 
 
