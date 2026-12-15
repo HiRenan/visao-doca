@@ -84,6 +84,8 @@ Uma disputa encerra os vínculos envolvidos e cria novos IDs com motivo `ambiguo
 
 **Apoio para manter o vínculo.** Para iniciar a exceção, o consumidor precisa de um segundo passo em disputa com separação, estabilidade e movimento dentro dos limites, sem inversão. Depois, o passo anterior confirmado também pode fornecer apoio. Pares únicos preservam a última ordem distinta de cada dimensão entre os mesmos IDs contínuos, inclusive ao passar por empates, mas não fornecem apoio temporal.
 
+**Precisão do desempate.** Para comparar as diretas com as cruzadas, o consumidor subtrai as posições normalizadas antes de multiplicar a diferença horizontal pela largura do quadro original e a vertical pela altura. A distância euclidiana continua em pixels. Isso preserva empates que o arredondamento das posições absolutas poderia desfazer em deslocamentos menores que um pixel. Vale a mesma tolerância relativa de 10⁻¹². A comparação não recupera precisão já perdida na entrada. O percurso e o movimento continuam usando as posições absolutas em pixels.
+
 **Veto por contradição.** Mesmo com apoio anterior, o consumidor confere a próxima leitura dentro da cobertura. A continuação direta precisa ter exatamente dois destinos, sem outra origem concorrente, inclusive retomável. Vale a mesma comparação estrita com cada alternativa cruzada candidata. Se nenhuma correspondência satisfaz essa condição, a continuação fica indeterminada. O mesmo ocorre com uma única detecção ou com terceiros disputando os mesmos pontos. Uma continuação indeterminada não serve de apoio nem de veto por tamanho ao passo anterior.
 
 Quando a continuação é inequívoca, uma inversão já visível veta os vínculos atuais. Se há três ou quatro ligações candidatas, a disputa seguinte também permite vetar por falta de distinção entre as caixas ou por variação excessiva de tamanho. Esses vetos valem mesmo acima de 0,15 s ou do limite de movimento. Se há dois pares únicos, apenas a inversão serve de veto. A consulta não atribui IDs na próxima amostra. Cada passo volta a considerar todas as opções originais.
@@ -156,6 +158,8 @@ Em x = 599,0001 px, a cruzada é mais curta e os IDs também se interrompem. Em 
 
 **Efeito sobre uma visita já confirmada.** A 8 Hz, repita a posição inicial em 0, 125 e 250 ms. Na leitura de 400 ou 401 ms, mova o primeiro ponto como acima e aumente a largura de 88 para 94 px. Em x = 599 ou 599,0001 px, a visita inicial na mesa dura até essa última leitura. Em x = 598,9999 px, a correspondência é inequívoca e a mudança de largura encerra a primeira visita aos 250 ms nos dois tempos.
 
+**Empate abaixo de um pixel.** Em 1 000 × 500 px, os pés estavam em x = 642,935 e 643,065 px, ambos em y = 350 px. O ponto seguinte em x = 643 e y = 350,05 px ficou a cerca de 0,082006 px de cada origem. O empate nas posições normalizadas impede o apoio e o veto por tamanho. O mesmo ocorreu com caixas decodificadas de um tensor sintético em quadro de 3 840 × 2 160 px. Entre os testes de duplas, só esse controle requer NumPy.
+
 A margem de tamanho é uma hipótese conservadora. Em caixas de 20 × 100 px, uma variação para 21 × 105 px passou no limite. Com 21,01 px de largura ou 105,01 px de altura, o ensaio interrompeu a disputa. A regra pode fragmentar trajetórias com ruído ou mudança de perspectiva. O contador de teste confere cada ocorrência pela ordem das caixas, mesmo se os pés coincidirem. Ele recusa contagens de identidade para caixas idênticas na mesma leitura.
 
 ### Custo local
@@ -164,14 +168,14 @@ Medianas de seis execuções por versão no Windows com Python 3.13.5 e `-B -S`,
 
 | X em px | Larguras em px | Frequência | Decorrido (s) | CPU do Python (s) | Saída (bytes) |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 700 e 737 | 32 e 32 | 2 Hz | 0,648 → 0,720 | 0,617 → 0,672 | 8 697 635 → 8 697 635 |
-| 700 e 737 | 32 e 32 | 10 Hz | 0,694 → 0,853 | 0,672 → 0,805 | 8 610 673 → 8 610 673 |
-| 620 e 880 | 32 e 32 | 10 Hz | 0,408 → 0,425 | 0,398 → 0,406 | 2 378 745 → 2 378 745 |
-| 700 e 737 | 24 e 36 | 10 Hz | 0,651 → 0,570 | 0,617 → 0,547 | 8 610 673 → 2 389 477 |
+| 700 e 737 | 32 e 32 | 2 Hz | 0,595 → 0,610 | 0,594 → 0,602 | 8 697 635 → 8 697 635 |
+| 700 e 737 | 32 e 32 | 10 Hz | 0,647 → 0,809 | 0,617 → 0,781 | 8 610 673 → 8 610 673 |
+| 620 e 880 | 32 e 32 | 10 Hz | 0,404 → 0,511 | 0,383 → 0,453 | 2 378 745 → 2 378 745 |
+| 700 e 737 | 24 e 36 | 10 Hz | 0,740 → 0,678 | 0,703 → 0,633 | 8 610 673 → 2 389 477 |
 
 Com larguras distintas, reduzir a fragmentação diminuiu o número de registros e o tempo de CPU. Nas outras três séries, o tempo de CPU subiu. A resolução do relógio e a carga da máquina limitam a comparação de tempos curtos. A memória cresce com as posições dos rastros. Com limite de IoU abaixo de 1 e `n` caixas por amostra, a validação verifica até `n × (n − 1) / 2` pares.
 
-Ao repetir 1 200 vezes as três leituras do empate de distância, a interrupção elevou a saída de 2 621 439 para 10 261 611 bytes frente à versão que aceitava o empate. O tempo de CPU passou de 0,547 para 0,773 s e o decorrido de 0,556 para 0,801 s. Esse ensaio concentra o custo de gravar mais visitas. A frequência desses empates em câmera é desconhecida.
+Ao repetir 1 200 vezes as três leituras do empate de 15 px, a saída passou de 2 621 439 para 10 261 611 bytes frente à versão que aceitava esse empate. No ensaio equivalente com o empate abaixo de um pixel, corrigir a perda de precisão elevou a saída de 2 934 429 para 11 938 869 bytes. O tempo de CPU passou de 0,500 para 0,820 s e o decorrido de 0,501 para 0,851 s. Esses ensaios concentram o custo de gravar mais visitas. A frequência desses empates em câmera é desconhecida.
 
 ### Conferência futura em câmera
 

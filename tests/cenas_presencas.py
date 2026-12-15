@@ -1,4 +1,4 @@
-"""Observações sintéticas em um quadro de 1 000 × 500 pixels."""
+"""Observações sintéticas em um quadro de 1 000 × 500 pixels por padrão."""
 
 import hashlib
 from pathlib import Path
@@ -38,9 +38,9 @@ def pessoa(x, y=350, altura=200, largura=60):
 
 
 def registros(entrada: Path, serie, duracao, *, escala=1000, hz=10, inicio=0, fim=None,
-              docas=None, recorte=None, confianca=0.3, iou=0.45):
+              docas=None, recorte=None, confianca=0.3, iou=0.45, quadro=(1000, 500)):
     vista = {"area_util": [0, 0, 1, 1], "docas": docas or {"A": DOCA}}
-    faixa = Faixa(escala, 1201, [], duracao, (1000, 500))
+    faixa = Faixa(escala, 1201, [], duracao, quadro)
     t = Transformacao.criar(faixa.quadro, vista["area_util"], recorte)
     opcoes = SimpleNamespace(camera="ensaio", hz=hz, inicio=inicio, fim=fim, recorte=recorte,
                              confianca=confianca, iou=iou)

@@ -1,7 +1,9 @@
 """O índice na lista de cada PTS identifica a pessoa apenas no gabarito."""
 
 import json
+from importlib.util import find_spec
 from itertools import pairwise, product
+from math import dist
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -29,6 +31,22 @@ def escalas_distintas(x, y, sentido, larguras=(88, 16)):
             pessoa(600 + sentido * 8, 350, 48, larguras[1])]
 
 
+def dupla_subpixel(x, espelho):
+    def caixa(x, y, altura, largura):
+        p = pessoa(x, y, altura, largura)
+        if espelho:
+            # Refletir cada borda separadamente pode deslocar o centro.
+            centro = 1 - p["posicao"][0]
+            raio = (p["caixa"][2] - p["caixa"][0]) / 2
+            p["caixa"][0], p["caixa"][2] = centro - raio, centro + raio
+            p["posicao"][0] = centro
+        return p
+
+    fixa = caixa(643.065, 350, 0.27, 0.1)
+    return ([caixa(642.935, 350, 2, 1), fixa], [caixa(x, 350.05, 2, 1), fixa],
+            [caixa(x, 350.05, 2, 1.1), fixa])
+
+
 def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300), *, inicio=None):
     # Os rótulos podem mudar na terceira leitura sem mudar as caixas observadas.
     if evento == "troca":
@@ -39,12 +57,12 @@ def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300), *, inicio=N
     return list(zip(tempos, (antes if inicio is None else inicio, antes, meio, depois), strict=True))
 
 
-def diagnostico(serie, duracao, hz, *, iou=0.45):
+def diagnostico(serie, duracao, hz, **opcoes):
     with TemporaryDirectory(prefix="duplas ") as pasta:
         entrada = Path(pasta) / "observacoes.jsonl"
         saida = Path(pasta) / "presencas.jsonl"
         observacoes = [(t, [p for p in quadro if p is not None]) for t, quadro in serie]
-        sintetizar(entrada, observacoes, duracao, hz=hz, iou=iou)
+        sintetizar(entrada, observacoes, duracao, hz=hz, **opcoes)
         executar(str(entrada), str(saida))
         # A inversão das caixas muda o hash de origem.
         return list(map(json.loads, saida.read_bytes().splitlines()))[:-1]
@@ -83,10 +101,10 @@ def contar(serie, amostras):
 
 
 class TestDuplas(unittest.TestCase):
-    def conferir(self, serie, duracao, esperados, hz=10, lacunas=()):
-        dados = diagnostico(serie, duracao, hz)
+    def conferir(self, serie, duracao, esperados, hz=10, lacunas=(), **opcoes):
+        dados = diagnostico(serie, duracao, hz, **opcoes)
         invertida = [(pts, quadro[::-1]) for pts, quadro in serie]
-        self.assertEqual(dados, diagnostico(invertida, duracao, hz))
+        self.assertEqual(dados, diagnostico(invertida, duracao, hz, **opcoes))
         self.amostras = [d for d in dados if "pts" in d]
         self.rastros = [d["rastro"] for d in dados if "rastro" in d]
         self.mesa = [d["visita"] for d in dados if d.get("visita", {}).get("zona") == "mesa"]
@@ -485,24 +503,27 @@ class TestDuplas(unittest.TestCase):
         self.assertEqual([(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in self.mesa], visitas)
         self.assertEqual(self.por_rastro, {r: (fim - inicio) / 1000 for r, inicio, fim in visitas})
 
+    def conferir_historias_de_distancia(self, antes, depois, passo, continua, ids_na_mesa, **opcoes):
+        comum = None
+        for evento, fim, ligadas in (("mesmas", depois, (4, 0, 0, 0)),
+                                     ("troca", depois[::-1], (2, 0, 2, 2)),
+                                     ("substituicao", [depois[0], None, depois[1]], (3, 0, 1, 0))):
+            with self.subTest(evento=evento):
+                serie = [(i * 100, antes if i < passo else fim) for i in range(3)]
+                quebras = 3 if evento == "substituicao" else 4
+                self.conferir(serie, 300, ligadas if continua else (0, quebras, 0, 0), **opcoes)
+                self.conferir_trechos_da_dupla((0, 300) if continua else (0, 100, 200, 300), *ids_na_mesa)
+                if comum is None:
+                    comum = self.amostras
+                self.assertEqual(self.amostras, comum)
+
     def test_distancia_estrita_no_passo_atual_e_no_apoio_seguinte(self):
         # Em x = 599, o novo ponto está a 15 px das duas origens.
         for passo, sentido, x in product((1, 2), (1, -1), (598.9999, 599, 599.0001)):
             antes = escalas_distintas(590, 350, sentido)
             depois = escalas_distintas(x, 362, sentido)
-            comum = None
-            for evento, fim, ligadas in (("mesmas", depois, (4, 0, 0, 0)),
-                                         ("troca", depois[::-1], (2, 0, 2, 2)),
-                                         ("substituicao", [depois[0], None, depois[1]], (3, 0, 1, 0))):
-                with self.subTest(passo=passo, sentido=sentido, x=x, evento=evento):
-                    serie = [(i * 100, antes if i < passo else fim) for i in range(3)]
-                    quebras = 3 if evento == "substituicao" else 4
-                    self.conferir(serie, 300, ligadas if x < 599 else (0, quebras, 0, 0))
-                    self.conferir_trechos_da_dupla((0, 300) if x < 599 else (0, 100, 200, 300),
-                                                   2 if sentido == 1 else 1)
-                    if comum is None:
-                        comum = self.amostras
-                    self.assertEqual(self.amostras, comum)
+            with self.subTest(passo=passo, sentido=sentido, x=x):
+                self.conferir_historias_de_distancia(antes, depois, passo, x < 599, (2,) if sentido == 1 else (1,))
 
     def test_distancia_indeterminada_nao_veta_passo_com_apoio_anterior(self):
         larguras = (((88, 16), (94, 16)), ((32, 33), (33, 32)), ((88, 16), (88, 16)))
@@ -530,6 +551,79 @@ class TestDuplas(unittest.TestCase):
                 with self.subTest(y=y, volta=inicio is b):
                     self.conferir([(0, inicio), (100, inicio), (200, fim)], 300, (n, 4 - n, 0, 0))
                     self.conferir_trechos_da_dupla((0, 300) if n else (0, 100, 200, 300), 1, 2)
+
+    def conferir_ponto_medio(self, antes, depois):
+        (x, y), (outro_x, outro_y) = (p["posicao"] for p in antes)
+        meio = depois[0]["posicao"][0]
+        self.assertEqual(y, outro_y)
+        self.assertEqual(meio - x, outro_x - meio)
+
+    def test_subpixel_nos_dois_passos_e_sentidos_preserva_o_percurso_publicado(self):
+        for x, espelho, volta, passo in product((642.9999, 643, 643.0001), (False, True), (False, True), (1, 2)):
+            with self.subTest(x=x, espelho=espelho, volta=volta, passo=passo):
+                a, b, _ = dupla_subpixel(x, espelho)
+                if x == 643:
+                    self.conferir_ponto_medio(a, b)
+                inicio, fim = (b, a) if volta else (a, b)
+                self.conferir_historias_de_distancia(inicio, fim, passo, x < 643, () if espelho else (1, 2))
+                if x < 643:
+                    # O percurso e o movimento continuam medidos pelas posições absolutas em pixels.
+                    pontos = [(p["posicao"][0] * 1000, p["posicao"][1] * 500) for p in (a[0], b[0])]
+                    self.assertEqual(self.rastros[0]["deslocamento_px"], dist(*pontos))
+                    if not espelho:
+                        self.assertEqual(self.mesa[0]["movimento"][0]["afastamento_maximo_px"], dist(*pontos))
+
+    def test_subpixel_no_veto_de_tamanho_com_apoio_anterior(self):
+        for x, espelho, t in product((642.9999, 643, 643.0001), (False, True), (400, 401)):
+            with self.subTest(x=x, espelho=espelho, t=t):
+                a, _, c = dupla_subpixel(x, espelho)
+                if x == 643:
+                    self.conferir_ponto_medio(a, c)
+                self.conferir([(0, a), (125, a), (250, a), (t, c)], 500,
+                              (2, 4, 0, 0) if x < 643 else (4, 2, 0, 0), hz=8)
+                limites = (0, 250, t, 500) if x < 643 else (0, t, 500)
+                ids_na_mesa = () if espelho else (1, 2)
+                self.conferir_trechos_da_dupla(limites, *ids_na_mesa)
+
+    def test_subpixel_vertical_com_cruzada_horizontal_usa_a_escala_de_cada_eixo(self):
+        # No empate, a direta vertical e a cruzada horizontal medem 1000/8192 px.
+        d = 1000 / 8192
+        for sentido, dy in product((1, -1), (-0.0001, 0, 0.0001)):
+            with self.subTest(sentido=sentido, dy=dy):
+                a = [pessoa(625, 343.75 - sentido * d, 3, 4 * d), pessoa(625 + d, 343.75, 0.38, d)]
+                b = [pessoa(625, 343.75 + sentido * dy, 3, 4 * d), a[1]]
+                self.conferir([(0, a), (100, a), (200, b)], 300, (4, 0, 0, 0) if dy < 0 else (0, 4, 0, 0))
+                self.conferir_trechos_da_dupla((0, 300) if dy < 0 else (0, 100, 200, 300), 1, 2)
+
+    @unittest.skipUnless(find_spec("numpy"), "Simulação do detector requer NumPy")
+    def test_subpixel_no_tensor_com_recorte_em_quadro_nao_quadrado(self):
+        import numpy as np
+        from test_yolox import incluir, previsao
+        from visao_doca.geometria import Transformacao
+        from visao_doca.yolox import decodificar
+
+        quadro = (3840, 2160)
+        recorte = [2323 / 3840, 1350 / 2160, 2414 / 3840, 1441 / 2160]
+        tr = Transformacao.criar(quadro, [0, 0, 1, 1], recorte)
+
+        def detectar(mover, largura):
+            tensor = previsao()
+            i = incluir(tensor, 177.328125 + 4 * mover, 320, largura, 160, 32)
+            # Compense o raio decodificado para alinhar os pés na origem.
+            raio = 16 * np.exp(float(tensor[0, i, 3]))
+            tensor[0, i, 1] = (80 + 2.71 * mover - raio) / 32
+            incluir(tensor, 185.328125, 392, 16, 16, 16)
+            return sorted(decodificar(tensor, tr, 0.3, 0.45), key=lambda p: -p["altura"])
+
+        a, b, c = detectar(0, 32), detectar(1, 32), detectar(1, 64)
+        self.conferir_ponto_medio(a, b)
+        self.conferir_ponto_medio(a, c)
+        self.conferir_historias_de_distancia(a, b, 2, False, (1, 2), quadro=quadro, recorte=recorte)
+        for t in (400, 401):
+            with self.subTest(t=t):
+                self.conferir([(0, a), (125, a), (250, a), (t, c)], 500, (4, 2, 0, 0),
+                              hz=8, quadro=quadro, recorte=recorte)
+                self.conferir_trechos_da_dupla((0, t, 500), 1, 2)
 
     def test_deslocamento_de_cada_integrante_nos_dois_sentidos(self):
         for indice in (0, 1):

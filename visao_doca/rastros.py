@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import chain, pairwise
-from math import dist, fsum, isclose
+from math import dist, fsum, hypot, isclose
 
 from .geometria import ZONAS, dentro
 
@@ -58,10 +58,24 @@ def intervalo(inicio, fim, escala):
 class Ponto:
     pts: int
     fim: int | Fraction
-    xy: tuple[float, float]
+    x_normalizado: float
+    y_normalizado: float
+    quadro_px: tuple[int, int]
     altura: float
     largura: float
     zonas: set[tuple[str, str]]
+
+    @property
+    def xy(self):
+        largura, altura = self.quadro_px
+        return self.x_normalizado * largura, self.y_normalizado * altura
+
+    def distancia_para_desempate(self, outro):
+        # Converter as posições absolutas antes de subtrair pode desfazer
+        # um empate exato quando o deslocamento é menor que um pixel.
+        largura, altura = self.quadro_px
+        return hypot((self.x_normalizado - outro.x_normalizado) * largura,
+                     (self.y_normalizado - outro.y_normalizado) * altura)
 
     def candidato(self, ponto):
         raio = RAIO if self.fim == ponto.pts else RAIO_RETOMADA
@@ -112,9 +126,9 @@ def separados(a, b):
 def diretas_mais_curtas(a, b, p, q, candidatos):
     # As alturas de referência podem ser diferentes. Compare também em pixels
     # a maior direta com cada cruzada candidata, sem aceitar empates.
-    maior = max(dist(a.xy, p.xy), dist(b.xy, q.xy))
-    return not (a in candidatos[q] and ate_px(dist(a.xy, q.xy), maior)
-                or b in candidatos[p] and ate_px(dist(b.xy, p.xy), maior))
+    maior = max(a.distancia_para_desempate(p), b.distancia_para_desempate(q))
+    return not (a in candidatos[q] and ate_px(a.distancia_para_desempate(q), maior)
+                or b in candidatos[p] and ate_px(b.distancia_para_desempate(p), maior))
 
 
 def duplas(candidatos, usos, passo):
@@ -282,11 +296,12 @@ def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
 
 
 def posicoes(observacoes):
-    largura, altura = observacoes.meta["video"]["quadro_px"]
+    quadro = tuple(observacoes.meta["video"]["quadro_px"])
+    largura, altura = quadro
     for pts, pessoas in observacoes.amostras():
         pessoas.sort(key=lambda p: p["caixa"])
         pontos = [
-            Ponto(pts, pts, (p["posicao"][0] * largura, p["posicao"][1] * altura),
+            Ponto(pts, pts, *p["posicao"], quadro,
                   p["altura"] * altura, (p["caixa"][2] - p["caixa"][0]) * largura,
                   {(d, z) for d, nomes in p["zonas"].items() for z in nomes})
             for p in pessoas if not p["cortada"]
