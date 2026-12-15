@@ -87,6 +87,29 @@ def par_com_faixa(tipo, vao=RETO, contraste=26, brilho=0):
     return tuple(i.point(lambda v: v + brilho).convert("RGB") for i in (normal, realce))
 
 
+def pintar_faixa(imagem, vao, x, y, u, v, tom):
+    vertices = [(x, y), (u, y), (u, v), (x, v)]
+    ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, vertices), fill=(tom,) * 3)
+
+
+def marcas_no_painel():
+    """Mantenha o realce e varie só uma marca, sem apagar as juntas."""
+    for tipo, vao, marca in (
+        ("conflito", RETO, (0, 40, 100, 44, 72)),
+        ("conflito", INCLINADO, (0, 41, 100, 44, 72)),
+        ("lisa", RETO, (27, 55, 57, 78, 130)),
+        ("sem base", RETO, (0, 90, 100, 91, 86)),
+    ):
+        _, original = par_com_faixa(tipo, vao, contraste=40)
+
+        if tipo == "lisa":
+            for y in (10, 24, 37, 47, 91):
+                pintar_faixa(original, vao, 0, y, 100, y + 1, 74)
+        alterada = original.copy()
+        pintar_faixa(alterada, vao, *marca)
+        yield tipo, vao, original, alterada
+
+
 def gravar(entrada, imagens, taxa=10, filtro="null"):
     largura, altura = imagens[0].size
     subprocess.run([

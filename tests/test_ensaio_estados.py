@@ -73,9 +73,46 @@ class TestEvidencia(unittest.TestCase):
             meta, *quadros, resumo = map(json.loads, saida.read_bytes().splitlines())
         duracao = len(imagens) * 3000
         self.assertEqual(meta["metadados"]["duracao_pts"], duracao)
-        self.assertEqual([q["pts"] for q in quadros], list(range(0, duracao, 3000)))
+        self.assertEqual(meta["metadados"]["escala_pts"], 30000)
+        self.assertEqual(meta["metadados"]["primeiro_pts"], 0)
+        self.assertEqual([(q["pts"], q["pts_original"], q["tempo_s"]) for q in quadros],
+                         [(pts, pts, pts / 30000) for pts in range(0, duracao, 3000)])
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"] for q in quadros], resumo
+
+    def test_marca_no_painel_nao_confirma_porta_nem_veiculo(self):
+        from cenas_docas import marcas_no_painel
+
+        for tipo, vao, original, alterada in marcas_no_painel():
+            with self.subTest(tipo=tipo, vao=vao):
+                quadros, resumo = self.medir([original] * 10 + [alterada] * 10 + [original] * 10, vao)
+                for quadro in quadros:
+                    candidato = quadro["candidato"]
+                    self.assertEqual(candidato["porta"], "inconclusiva")
+                    self.assertIsNone(candidato["veiculo"])
+                    painel = quadro["medidas"]["painel"]
+                    self.assertFalse(painel["bases_y"])
+                    if tipo == "conflito":
+                        self.assertIn("Conflito", candidato["motivo"])
+                        self.assertEqual(painel["juntas_y"], [11, 23, 35, 48])
+                    elif tipo == "sem base":
+                        self.assertIn("sem fechamento", candidato["motivo"])
+                    else:
+                        self.assertFalse(painel["juntas_y"])
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 90000)
+                trechos = resumo["intervalos"]
+                self.assertEqual(trechos[0]["limite_inicio"], "arquivo")
+                self.assertEqual(trechos[-1]["limite_fim"], "arquivo")
+                fim = 0
+                for trecho in trechos:
+                    self.assertEqual(trecho["inicio_pts"], fim)
+                    self.assertGreater(trecho["fim_pts"], fim)
+                    fim = trecho["fim_pts"]
+                    self.assertEqual(trecho["porta"], "inconclusiva")
+                    for campo in ("veiculo", "inicio_porta_pts", "confirmacao_porta_pts",
+                                  "confirmacao_veiculo_pts"):
+                        self.assertIsNone(trecho[campo])
+                self.assertEqual(fim, 90000)
 
     def test_faixa_clara_nao_interrompe_fechamento_nem_confirma_abertura(self):
         from cenas_docas import RETO, par_com_faixa

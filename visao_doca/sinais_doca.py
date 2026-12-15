@@ -4,7 +4,11 @@ from math import dist
 
 import numpy as np
 
-from .geometria import Transformacao
+from .geometria import Transformacao, juntas_distribuidas
+
+
+_GRADIENTE_MINIMO = 10
+_CONTRASTE_MINIMO = 24
 
 
 def menor_borda(pontos):
@@ -12,7 +16,7 @@ def menor_borda(pontos):
 
 
 def limiar_borda(contraste):
-    return max(10, 0.18 * contraste)
+    return max(_GRADIENTE_MINIMO, 0.18 * contraste)
 
 
 class Grade:
@@ -56,7 +60,7 @@ class Grade:
         bordas = (dx >= limiar) | (dy >= limiar)
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
-            "painel": painel(alargar(horizontais_painel)),
+            "painel": medir_painel(horizontais_contorno, horizontais_painel, gy, medidas["regioes"]),
             **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
             "contorno": contorno(horizontais_contorno, verticais, gy),
             **detalhes_fundo(bordas[:, 3:97]),
@@ -81,7 +85,7 @@ def medir_luz(luz):
     p1, p10, p90, p95, p99 = np.percentile(luz[3:97, 3:97], [1, 10, 90, 95, 99])
     # Descarte os 10% ou 5% mais claros só se ainda houver contraste
     # suficiente sem as marcas escuras esparsas. Mantenha P1 para as juntas.
-    claro_painel = next((p for p in (p90, p95) if p - p10 >= 24), p99)
+    claro_painel = next((p for p in (p90, p95) if p - p10 >= _CONTRASTE_MINIMO), p99)
     return {"contraste": float(p99 - p1), "regioes": regioes}, float(claro_painel - p1)
 
 
@@ -119,17 +123,46 @@ def juntas_painel(centros):
     return juntas
 
 
-def painel(horizontais):
+def medir_painel(fortes, candidatas, gy, regioes):
+    original = painel(alargar(fortes))
+    # Uma marca intermediária pode fundir faixas já distintas. Preserve
+    # o conjunto inteiro, inclusive a separação entre juntas e base.
+    if (juntas_distribuidas(original["juntas_y"])
+            or (original["base_continua"] and juntas_distribuidas(original["juntas_laterais_y"]))
+            or np.array_equal(fortes, candidatas)):
+        return original
+
+    # Uma transição larga produz dois gradientes consecutivos no mesmo
+    # sentido. Um risco de uma célula produz dois isolados e opostos.
+    bordas = np.abs(gy) >= _GRADIENTE_MINIMO
+    pares = bordas[:-1] & bordas[1:] & (gy[:-1] * gy[1:] > 0)
+    duplas = np.zeros_like(candidatas)
+    duplas[:-1] |= pares
+    duplas[1:] |= pares
+    # Compare os apoios com a mesma tolerância, sem engrossar as faixas
+    # uma segunda vez. Exija espessura em pelo menos metade do apoio.
+    apoio = alargar(candidatas)
+    espessas = alargar(candidatas & duplas)
+    sustentadas = 2 * espessas.sum(axis=1) >= apoio.sum(axis=1)
+    base_visivel = all(
+        regioes["base_" + lado]["contraste"] >= _CONTRASTE_MINIMO
+        for lado in ("esquerda", "centro", "direita")
+    )
+    return painel(apoio & sustentadas[:, None], base_visivel=base_visivel)
+
+
+def painel(horizontais, *, base_visivel=True):
     apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
     esquerda, direita = apoio[0] >= 0.75, apoio[2] >= 0.75
     completas = centros_faixas(esquerda & (apoio[1] >= 0.85) & direita)
-    bases = [y for y in completas if 85 <= y < 97]
+    faixas_base = [y for y in completas if 85 <= y < 97]
+    bases = faixas_base if base_visivel else []
 
     def perto_do_centro(lado):
         # Exija apoio na mesma linha, a até uma célula do centro de
         # cada faixa. Só a sobreposição das pontas pode ser acidental.
         centros = np.zeros_like(lado)
-        centros[centros_faixas(lado, bases)] = True
+        centros[centros_faixas(lado, faixas_base)] = True
         return lado & alargar(centros)
 
     alinhadas = perto_do_centro(esquerda) & perto_do_centro(direita)

@@ -5,7 +5,7 @@ import sys
 
 from . import ErroProcessamento
 from .amostragem import Amostras, quadros_rgb
-from .geometria import Transformacao, calibracao
+from .geometria import Transformacao, calibracao, juntas_distribuidas
 from .intervalos import INTERVALO_MAXIMO, PERSISTENCIA, Leitura, resumir
 from .observacao import linha, novo_arquivo
 from .processamento import caminho_local, ler_config
@@ -18,10 +18,6 @@ AJUDA = """Uso
 Ensaio de estados em CPU para MP4 local e docas calibradas. Requer NumPy,
 FFmpeg e FFprobe. Grava medições e intervalos em um arquivo local novo.
 Sem alertas. Os estados são estimativas heurísticas experimentais."""
-
-
-def juntas_distribuidas(juntas):
-    return len(juntas) >= 3 and juntas[0] < 45 <= juntas[-1] and juntas[-1] - juntas[0] >= 35
 
 
 def decidir(medidas: dict) -> Leitura:

@@ -114,6 +114,58 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_marca_no_painel_preserva_juntas_fortes_e_nao_cria_base(self):
+        import numpy as np
+        from cenas_docas import marcas_no_painel
+
+        for tipo, vao, original, alterada in marcas_no_painel():
+            with self.subTest(tipo=tipo, vao=vao):
+                tons = np.asarray(original)[:, :, 0]
+                marca = tons != np.asarray(alterada)[:, :, 0]
+                self.assertTrue(marca.any())
+                self.assertFalse(np.isin(tons[marca], [60, 74]).any())
+                antes, sinais = analisar(original, vao)
+                depois, medidas = analisar(alterada, vao)
+                self.assertEqual(antes[:2], ("inconclusiva", None))
+                self.assertEqual(depois, antes)
+                painel = medidas["painel"]
+                self.assertFalse(painel["base_continua"])
+                for chave in ("juntas_y", "juntas_laterais_y", "bases_y"):
+                    self.assertEqual(painel[chave], sinais["painel"][chave])
+                if tipo == "conflito":
+                    self.assertEqual(painel["juntas_y"], [11, 23, 35, 48])
+                    self.assertEqual(painel["juntas_laterais_y"], [11, 23, 35, 48, 61, 74])
+                    self.assertIn("Conflito", depois.motivo)
+
+    def test_marca_no_painel_com_centro_oculto_preserva_laterais_e_base(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                _, imagem = par_com_faixa("fechada", vao, contraste=40)
+                pintar_faixa(imagem, vao, 0, 55, 100, 85, 100)
+                pintar_faixa(imagem, vao, 0, 40, 100, 44, 72)
+                pintar_faixa(imagem, vao, 32, 20, 68, 81, 176)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                painel = medidas["painel"]
+                self.assertEqual(painel["juntas_laterais_y"], [11, 23, 35, 48])
+                self.assertEqual(painel["bases_y"], [91])
+
+    def test_marca_no_painel_exige_espessura_e_contraste_na_propria_base(self):
+        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+
+        for altura, tom, fechada in ((1, 60, False), (2, 86, False), (2, 74, True)):
+            with self.subTest(altura=altura, tom=tom):
+                _, imagem = par_com_faixa("sem base", contraste=26)
+                pintar_faixa(imagem, RETO, 0, 90, 100, 90 + altura, tom)
+                leitura, medidas = analisar(imagem, RETO)
+                painel = medidas["painel"]
+                self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+                self.assertEqual(painel["base_continua"], fechada)
+                self.assertEqual(bool(painel["bases_y"]), fechada)
+                self.assertEqual(leitura.porta, "fechada" if fechada else "inconclusiva")
+
     def test_faixa_clara_entre_juntas_preserva_painel_e_conflito(self):
         import numpy as np
         from cenas_docas import INCLINADO, RETO, par_com_faixa

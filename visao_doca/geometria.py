@@ -128,6 +128,10 @@ def zonas(docas: dict, ponto: Ponto) -> dict:
     return resultado
 
 
+def juntas_distribuidas(juntas):
+    return len(juntas) >= 3 and juntas[0] < 45 <= juntas[-1] and juntas[-1] - juntas[0] >= 35
+
+
 def faixas(vao: list) -> dict:
     def entre(a, b, fracao):
         return tuple(i + (j - i) * fracao for i, j in zip(a, b))

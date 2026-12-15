@@ -102,9 +102,16 @@ A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lad
 
 ### Quando uma faixa clara aparece entre as juntas
 
-Uma faixa clara pode elevar P99 sem cobrir nenhuma junta. Para medir as juntas e a base do painel, o ensaio tenta desconsiderar os 10% mais claros da grade interna. Usa **P90 − P1** se **P90 − P10 ≥ 24**. Se faltar contraste, tenta **P95 − P1** com a mesma exigência de 24 níveis entre P95 e P10. Se ambos falharem, vale P99 − P1.
+Uma faixa clara pode elevar P99 sem cobrir nenhuma junta. Primeiro, o ensaio mede o painel com o limiar geral do vão. Se já encontrou juntas completas distribuídas, preserva essa medição inteira, mesmo sem base. Também a preserva quando há juntas laterais distribuídas e uma base contínua. Assim, uma marca intermediária mais fraca não une duas faixas fortes que já sustentam um conflito com a profundidade.
+
+Para recuperar juntas que o limiar geral pode ter deixado de fora, o ensaio tenta desconsiderar os 10% mais claros da grade interna. Usa **P90 − P1** se **P90 − P10 ≥ 24**. Se faltar contraste, tenta **P95 − P1** com a mesma exigência de 24 níveis entre P95 e P10. Se ambos falharem, vale P99 − P1.
 
 P90 permite lidar com faixas mais largas. P95 preservou a leitura em um painel com brilho desigual após compressão. A comparação com P10 evita que apenas algumas sombras finas e um realce isolado reduzam o limiar em um fundo uniforme. O campo `contraste`, a visibilidade, a densidade de bordas, o fundo, o contorno e a profundidade continuam usando P99 − P1.
+
+Quando a recuperação muda as bordas candidatas, há duas verificações adicionais.
+
+1. Uma linha só entra se pelo menos metade dos pontos com apoio tiver uma diferença vertical de mesmo sentido na célula de cima ou de baixo, na mesma coluna. As duas diferenças devem ter módulo de pelo menos 10. Aplica-se a mesma tolerância de uma célula ao contar os pontos e os pares. Um traço de uma célula tende a produzir duas diferenças isoladas, de sentidos opostos.
+2. Para recuperar o fechamento, cada região da base precisa de contraste local P99 − P1 de pelo menos 24. Uma faixa sem esse contraste pode ter `apoio_base` alto e ainda ficar fora de `bases_y`. Ela continua reservada ao separar as juntas laterais. As juntas visíveis continuam registradas mesmo sem fechamento. Cada quadro publica o resultado de uma só medição do painel.
 
 Rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k faixa_clara -v`. Os controles comparam os mesmos desenhos de 640 × 360 com e sem uma faixa de luminância 239 entre 30% e 65% da largura e 15% e 19% da altura do vão. Combinam duas projeções, cinco cenas, contrastes de junta de 26, 40 e 60 e variações de brilho de −12, zero e +12. No painel frontal de tom 100 e juntas de tom 74, a faixa elevou o contraste publicado de 26 para 165. O limiar geral subiu de 10 para 29,7. Nas horizontais do painel, o limiar ficou em 10 e preservou as seis juntas e a base na linha 91.
 
@@ -117,7 +124,9 @@ Nos quatro MP4 a 10 Hz, a faixa só aparece de 1 a 2 s. Confira `candidato.porta
 | Painel sem base | Inconclusiva | `null` | Nenhuma |
 | Vão livre | Aberta | Ausente | Porta e veículo em 0,5 s |
 
-O ajuste é heurístico. Um realce amplo pode alcançar até P90. Na presença de profundidade, juntas muito fracas ou uma lateral coberta ainda podem levar a uma abertura indevida. Marcas horizontais alinhadas sobre um vão aberto podem criar conflito e tornar a porta inconclusiva. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
+Para conferir as marcas, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k marca_no_painel -v`. Nos quatro MP4 o realce fica visível por 3 s e a marca adicional aparece de 1 a 2 s. Nos dois conflitos, a medição preserva as juntas em 11, 23, 35 e 48. No fundo liso, a luz distante das sombras finas não produz um painel. Na porta sem base, o traço fraco não comprova fechamento. A porta permanece inconclusiva e o veículo nulo, sem início de evidência nem confirmação em nenhum dos quatro arquivos.
+
+O ajuste é heurístico. Um realce amplo pode alcançar até P90. Juntas fracas, compressão forte ou uma lateral coberta ainda podem levar a uma abertura indevida. Sem o realce, marcas que já passam pelo limiar geral ainda podem unir juntas ou simular uma base. Sombras largas e contrastadas podem imitar a própria estrutura do painel. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
 
 ### Como conferir a profundidade
 
