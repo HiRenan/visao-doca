@@ -112,6 +112,29 @@ class TestEvidencia(unittest.TestCase):
                     imagens.extend([luz] * 10 + [afastadas] * 10)
                 self.conferir_inconclusivo(*self.medir(imagens, vao))
 
+    def test_transicao_interna_em_dois_passos_nao_confirma_fechamento(self):
+        from cenas_docas import RETO, transicao_interna
+
+        for refletida in (False, True):
+            with self.subTest(refletida=refletida):
+                fixa, par = transicao_interna(RETO, refletida=refletida)
+                imagens = [fixa] * 10 + [par] * 10 + [fixa] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
+    def test_transicao_interna_preserva_fechamento_com_sombra(self):
+        from cenas_docas import RETO, base_suavizada
+
+        base, sombra = base_suavizada(RETO)
+        quadros, resumo = self.medir([base] * 10 + [sombra] * 10 + [base] * 10, RETO)
+        self.assertEqual(resumo["estado_pts"]["fechada"], 90000)
+        for quadro in quadros:
+            self.assertEqual(quadro["candidato"]["porta"], "fechada")
+            self.assertIsNone(quadro["candidato"]["veiculo"])
+        for trecho in resumo["intervalos"]:
+            self.assertEqual(trecho["inicio_porta_pts"], 0)
+            self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
+            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
     def test_marcas_na_borda_da_base_nao_confirmam_fechamento(self):
         from cenas_docas import INCLINADO, RETO, marcas_na_borda
 

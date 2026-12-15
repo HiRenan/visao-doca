@@ -150,30 +150,47 @@ def bordas_base(luz, gy, pares):
     comuns = pares[inicio:fim - 1] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
     limiar = limiar_base(luz)
 
-    def oposta(a, b, sentido):
+    def contexto(a, b, sentido, *, acima):
         # As duas amostras devem ficar entre a e b, inclusive. A compressão
         # pode distribuir o retorno ao fundo por dois passos.
-        diretas = np.diff(luz[a:b + 1], axis=0)
-        duplas = gy[a + 1:b]
-        return (np.any(diretas * sentido <= -_GRADIENTE_MINIMO, axis=0)
-                | np.any(duplas * sentido <= -_GRADIENTE_MINIMO, axis=0))
+        diretas = np.diff(luz[a:b + 1], axis=0) * sentido
+        oposta = (np.any(diretas <= -_GRADIENTE_MINIMO, axis=0)
+                  | np.any(gy[a + 1:b] * sentido <= -_GRADIENTE_MINIMO, axis=0))
+
+        # Parta do vizinho que contribui para a borda, sem incluir o passo
+        # comum. Um patamar ou uma inversão encerra a transição desse lado.
+        passos = diretas[::-1] if acima else diretas
+        continuos = np.logical_and.accumulate(passos > 0, axis=0)
+        outra = np.sum(passos, axis=0, where=continuos) >= _GRADIENTE_MINIMO
+
+        # Do lado do patamar, a primeira volta ao fundo pode comprovar
+        # o contraste da própria faixa. Não some uma marca mais distante.
+        patamar = np.logical_and.accumulate(passos == 0, axis=0)
+        volta = np.logical_and.accumulate(patamar | (passos < 0), axis=0)
+        propria = patamar[0] & (-np.sum(passos, axis=0, where=volta) >= limiar)
+        return oposta, outra, propria
 
     contraste = np.abs(gradientes)
+    fortes = contraste >= limiar
     outro = np.maximum(contraste[:-1], contraste[1:]) - modulo
-    soma = (outro >= _GRADIENTE_MINIMO) & (modulo < limiar)
-    # Se há uma borda oposta de cada lado, o passo comum precisa atingir
-    # o limiar sozinho. Limite a busca à altura da base para evitar juntas distantes.
+    soma = (fortes[:-1] | fortes[1:]) & (modulo < limiar)
+    # Limite a busca à altura da base para evitar juntas distantes.
     alcance = len(passo)
     for i in np.flatnonzero((comuns & soma).any(axis=1)):
         y = inicio + i
         sentido = np.sign(passo[i])
-        antes = oposta(y - alcance, y, sentido)
-        depois = oposta(y + 1, min(y + 1 + alcance, fim), sentido)
-        comuns[i] &= ~(soma[i] & antes & depois)
+        antes, acima, base_acima = contexto(y - alcance, y, sentido, acima=True)
+        depois, abaixo, base_abaixo = contexto(y + 1, min(y + 1 + alcance, fim), sentido, acima=False)
+        # Mantenha o veto dos dois saltos diretos. Para uma transição
+        # suavizada, confira a contribuição do mesmo lado da borda.
+        combinada = (outro[i] >= _GRADIENTE_MINIMO)
+        combinada |= fortes[i] & acima & ~base_abaixo
+        combinada |= fortes[i + 1] & abaixo & ~base_acima
+        comuns[i] &= ~(soma[i] & combinada & antes & depois)
 
     # A última borda só pode receber apoio do par 94/95.
     comuns[:-1] |= comuns[1:]
-    return comuns & (contraste[1:] >= limiar)
+    return comuns & fortes[1:]
 
 
 def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):

@@ -163,6 +163,28 @@ def marcas_na_borda(vao, polaridade, inicio=83, fundo=87, fim=90):
     return isolada, par
 
 
+def transicao_interna(vao, polaridade=1, refletida=False, passo=7):
+    """Separe as marcas de 18 e 14 níveis por uma célula de fundo."""
+    _, fixa = par_com_faixa("sem base", vao)
+    y = 90 if refletida else 85
+    pintar_faixa(fixa, vao, 0, y, 100, y + 2, 100 - polaridade * 18)
+    par = fixa.copy()
+    y = 85 if refletida else 88
+    pintar_faixa(par, vao, 0, y, 100, y + 4, 100 + polaridade * 14)
+    pintar_faixa(par, vao, 0, 88, 100, 89, 100 + polaridade * passo)
+    return fixa, par
+
+
+def base_suavizada(vao, polaridade=1):
+    """Preserve o patamar de contraste 26 e acrescente uma sombra vizinha."""
+    _, base = par_com_faixa("sem base", vao)
+    for y, contraste in enumerate((7, 26, 26, 16, 6), start=90):
+        pintar_faixa(base, vao, 0, y, 100, y + 1, 100 - polaridade * contraste)
+    sombra = base.copy()
+    pintar_faixa(sombra, vao, 0, 86, 100, 88, 100 - polaridade * 14)
+    return base, sombra
+
+
 def gravar(entrada, imagens, taxa=10, filtro="null"):
     largura, altura = imagens[0].size
     subprocess.run([

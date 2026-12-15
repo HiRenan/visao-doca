@@ -129,6 +129,30 @@ class TestSinais(unittest.TestCase):
                         self.assertFalse(painel["bases_y"])
                         self.assertFalse(painel["base_continua"])
 
+    def test_transicao_interna_em_dois_passos_separa_as_marcas(self):
+        from cenas_docas import INCLINADO, RETO, transicao_interna
+
+        casos = product((RETO, INCLINADO), (-1, 1), (False, True), (6, 7, 8, 14))
+        for vao, sinal, refletida, passo in casos:
+            with self.subTest(vao=vao, sinal=sinal, refletida=refletida, passo=passo):
+                _, par = transicao_interna(vao, sinal, refletida, passo)
+                leitura, medidas = analisar(par, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+
+    def test_transicao_interna_preserva_base_suavizada_com_sombra(self):
+        from cenas_docas import INCLINADO, RETO, base_suavizada, pintar_faixa
+
+        for vao, sinal in product((RETO, INCLINADO), (-1, 1)):
+            base, sombra = base_suavizada(vao, sinal)
+            luz = base.copy()
+            pintar_faixa(luz, vao, 0, 86, 100, 88, 100 + sinal * 14)
+            for caso, imagem in (("base", base), ("sombra", sombra), ("luz", luz)):
+                with self.subTest(vao=vao, sinal=sinal, caso=caso):
+                    leitura, medidas = analisar(imagem, vao)
+                    self.assertEqual(leitura[:2], ("fechada", None))
+                    self.assertTrue(medidas["painel"]["base_continua"])
+
     def test_marcas_na_borda_da_base_consideram_os_dois_extremos(self):
         from cenas_docas import INCLINADO, RETO, marcas_na_borda, pintar_faixa
 
