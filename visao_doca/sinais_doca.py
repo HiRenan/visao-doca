@@ -58,10 +58,13 @@ class Grade:
         verticais = (dx >= limiar) & (dx > 2 * dy)
         inclinadas = (dx >= limiar) & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
         bordas = (dx >= limiar) | (dy >= limiar)
+        profundidade = obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0))
+        ha_profundidade = profundidade["par_principal_valido"] or "par_alternativo" in profundidade
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
-            "painel": medir_painel(horizontais_contorno, horizontais_painel, gy, medidas["regioes"]),
-            **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
+            "painel": medir_painel(horizontais_contorno, horizontais_painel, gy, luz,
+                                   medidas["regioes"], ha_profundidade),
+            **profundidade,
             "contorno": contorno(horizontais_contorno, verticais, gy),
             **detalhes_fundo(bordas[:, 3:97]),
         })
@@ -123,7 +126,20 @@ def juntas_painel(centros):
     return juntas
 
 
-def medir_painel(fortes, candidatas, gy, regioes):
+def limiar_base(luz):
+    # Uma faixa pode ter uma subida e uma descida. Outra transição no
+    # mesmo sentido indica que o contraste da coluna mistura estruturas.
+    passos = np.diff(luz[84:97], axis=0)
+    subidas = np.count_nonzero(passos >= _GRADIENTE_MINIMO, axis=0)
+    descidas = np.count_nonzero(passos <= -_GRADIENTE_MINIMO, axis=0)
+    # Sob iluminação desigual admita um nível a menos na borda somente
+    # se a própria coluna atingir o contraste necessário sem outra faixa.
+    suficiente = np.ptp(luz[85:97], axis=0) >= _CONTRASTE_MINIMO
+    tolerancia = (subidas <= 1) & (descidas <= 1) & suficiente
+    return np.where(tolerancia, _CONTRASTE_MINIMO - 1, _CONTRASTE_MINIMO)
+
+
+def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
     original = painel(alargar(fortes))
     # Uma marca intermediária pode fundir faixas já distintas. Preserve
     # o conjunto inteiro, inclusive a separação entre juntas e base.
@@ -134,21 +150,31 @@ def medir_painel(fortes, candidatas, gy, regioes):
 
     # Uma transição larga produz dois gradientes consecutivos no mesmo
     # sentido. Um risco de uma célula produz dois isolados e opostos.
-    bordas = np.abs(gy) >= _GRADIENTE_MINIMO
+    contraste = np.abs(gy)
+    bordas = contraste >= _GRADIENTE_MINIMO
     pares = bordas[:-1] & bordas[1:] & (gy[:-1] * gy[1:] > 0)
     duplas = np.zeros_like(candidatas)
     duplas[:-1] |= pares
     duplas[1:] |= pares
-    # Compare os apoios com a mesma tolerância, sem engrossar as faixas
-    # uma segunda vez. Exija espessura em pelo menos metade do apoio.
-    apoio = alargar(candidatas)
-    espessas = alargar(candidatas & duplas)
-    sustentadas = 2 * espessas.sum(axis=1) >= apoio.sum(axis=1)
     base_visivel = all(
         regioes["base_" + lado]["contraste"] >= _CONTRASTE_MINIMO
         for lado in ("esquerda", "centro", "direita")
     )
-    return painel(apoio & sustentadas[:, None], base_visivel=base_visivel)
+    apoio = alargar(candidatas)
+    espessas = alargar(candidatas & duplas)
+    sustentadas = 2 * espessas.sum(axis=1) >= apoio.sum(axis=1)
+    recuperado = painel(apoio & sustentadas[:, None], base_visivel=base_visivel)
+    # O apoio parcial ainda pode contradizer uma abertura. Preserve essa
+    # evidência quando não há um possível fechamento a verificar.
+    if (profundidade or not recuperado["base_continua"]
+            or not juntas_distribuidas(recuperado["juntas_y"])):
+        return recuperado
+
+    # Só os pontos espessos contam para o apoio em cada região. Confira
+    # a borda da própria base antes de aplicar a tolerância de uma célula.
+    locais = candidatas & duplas
+    locais[84:97] &= contraste[84:97] >= limiar_base(luz)
+    return painel(alargar(locais))
 
 
 def painel(horizontais, *, base_visivel=True):

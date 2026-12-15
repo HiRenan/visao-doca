@@ -108,10 +108,16 @@ Para recuperar juntas que o limiar geral pode ter deixado de fora, o ensaio tent
 
 P90 permite lidar com faixas mais largas. P95 preservou a leitura em um painel com brilho desigual após compressão. A comparação com P10 evita que apenas algumas sombras finas e um realce isolado reduzam o limiar em um fundo uniforme. O campo `contraste`, a visibilidade, a densidade de bordas, o fundo, o contorno e a profundidade continuam usando P99 − P1.
 
-Quando a recuperação muda as bordas candidatas, há duas verificações adicionais.
+Quando a recuperação muda as bordas candidatas, o ensaio procura pares de diferenças verticais de mesmo sentido em células consecutivas da mesma coluna. Ambas precisam ter módulo de pelo menos 10. Um risco de uma célula tende a produzir diferenças isoladas de sentidos opostos.
 
-1. Uma linha só entra se pelo menos metade dos pontos com apoio tiver uma diferença vertical de mesmo sentido na célula de cima ou de baixo, na mesma coluna. As duas diferenças devem ter módulo de pelo menos 10. Aplica-se a mesma tolerância de uma célula ao contar os pontos e os pares. Um traço de uma célula tende a produzir duas diferenças isoladas, de sentidos opostos.
-2. Para recuperar o fechamento, cada região da base precisa de contraste local P99 − P1 de pelo menos 24. Uma faixa sem esse contraste pode ter `apoio_base` alto e ainda ficar fora de `bases_y`. Ela continua reservada ao separar as juntas laterais. As juntas visíveis continuam registradas mesmo sem fechamento. Cada quadro publica o resultado de uma só medição do painel.
+Na primeira leitura da recuperação, pelo menos metade do apoio da linha precisa ter esses pares. Para reconhecer a base, cada região também precisa de P99 − P1 de pelo menos 24. Essa leitura parcial pode sustentar um conflito com a profundidade e manter a porta inconclusiva. Uma borda com `apoio_base` alto pode ficar fora de `bases_y` por falta de contraste.
+
+Se a recuperação indicar juntas distribuídas e base contínua sem evidência de profundidade, o ensaio verifica o possível fechamento com duas exigências adicionais.
+
+1. Só contam pontos com o par de diferenças. Na mesma faixa, esses pontos precisam cobrir pelo menos 75% de cada lateral e 85% do centro. Engrossar apenas o centro de um risco deixa as laterais sem apoio suficiente.
+2. Na base, o contraste da própria borda precisa chegar a 24. Sob iluminação desigual, admite-se um nível a menos se a coluna atingir 24 entre as linhas 85 e 96 e tiver no máximo uma subida e uma descida de pelo menos 10, incluindo a entrada na base. Outra subida ou descida pode indicar uma marca separada. Assim, uma luz distante não completa o contraste de uma sombra fraca.
+
+O ensaio aplica a tolerância espacial de uma célula uma vez em cada máscara, sempre a partir das bordas originais. Publica as medidas do painel usadas na decisão. A verificação adicional pode perder um fechamento verdadeiro se a compressão ou uma obstrução reduzir o apoio numa das três regiões.
 
 Rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k faixa_clara -v`. Os controles comparam os mesmos desenhos de 640 × 360 com e sem uma faixa de luminância 239 entre 30% e 65% da largura e 15% e 19% da altura do vão. Combinam duas projeções, cinco cenas, contrastes de junta de 26, 40 e 60 e variações de brilho de −12, zero e +12. No painel frontal de tom 100 e juntas de tom 74, a faixa elevou o contraste publicado de 26 para 165. O limiar geral subiu de 10 para 29,7. Nas horizontais do painel, o limiar ficou em 10 e preservou as seis juntas e a base na linha 91.
 
@@ -125,6 +131,8 @@ Nos quatro MP4 a 10 Hz, a faixa só aparece de 1 a 2 s. Confira `candidato.porta
 | Vão livre | Aberta | Ausente | Porta e veículo em 0,5 s |
 
 Para conferir as marcas, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k marca_no_painel -v`. Nos quatro MP4 o realce fica visível por 3 s e a marca adicional aparece de 1 a 2 s. Nos dois conflitos, a medição preserva as juntas em 11, 23, 35 e 48. No fundo liso, a luz distante das sombras finas não produz um painel. Na porta sem base, o traço fraco não comprova fechamento. A porta permanece inconclusiva e o veículo nulo, sem início de evidência nem confirmação em nenhum dos quatro arquivos.
+
+Para conferir o apoio parcial, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k apoio_da_base -v`. Nas duas projeções, duas faixas fracas separadas e riscos com uma ou duas laterais finas mantêm a porta inconclusiva e o veículo nulo. Uma base completa com a mesma mancha mantém o fechamento. Quando a faixa ganha espessura em toda a largura só no segundo central, a porta fecha nesse segundo com confirmação após 0,5 s de evidência.
 
 O ajuste é heurístico. Um realce amplo pode alcançar até P90. Juntas fracas, compressão forte ou uma lateral coberta ainda podem levar a uma abertura indevida. Sem o realce, marcas que já passam pelo limiar geral ainda podem unir juntas ou simular uma base. Sombras largas e contrastadas podem imitar a própria estrutura do painel. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
 
@@ -178,3 +186,5 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 | Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,51 s | 0,30 s | 58 103 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.
+
+Para isolar o custo do painel, medi apenas `decidir(grade.medir(rgb))` com as grades e os bytes RGB prontos. Na matriz de 180 controles repetida em lotes de 540, a média de CPU por observação passou de 2,27 para 2,25 ms com a verificação do apoio local. A diferença ficou dentro da variação entre rodadas. Num lote formado apenas por 20 desenhos que exigem a verificação adicional, repetidos nove vezes, passou de 2,46 para 2,68 ms. O custo em uma gravação depende da frequência com que o ensaio precisa conferir um possível fechamento.

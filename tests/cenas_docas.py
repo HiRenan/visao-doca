@@ -110,6 +110,34 @@ def marcas_no_painel():
         yield tipo, vao, original, alterada
 
 
+def apoios_parciais(vao):
+    """Varie só a luz afastada ou a largura do trecho espesso."""
+    for tipo in ("sem base", "lisa"):
+        linhas = (91,) if tipo == "sem base" else (10, 24, 37, 47, 91)
+        _, sombra = par_com_faixa(tipo, vao)
+        risco = sombra.copy()
+        if tipo == "lisa":
+            pintar_faixa(risco, vao, 27, 55, 57, 78, 130)
+        for y in linhas:
+            pintar_faixa(sombra, vao, 0, y, 100, y + 2, 86)
+            pintar_faixa(risco, vao, 0, y, 100, y + 1, 74)
+        iluminada = sombra.copy()
+        pintar_faixa(iluminada, vao, 15, 76 if tipo == "lisa" else 85, 85, 87, 130)
+        yield tipo, "mancha", sombra, iluminada
+        for x, u in ((20, 80), (0, 65), (35, 100)):
+            ampliada = risco.copy()
+            for y in linhas:
+                pintar_faixa(ampliada, vao, x, y, u, y + 2, 74)
+            yield tipo, (x, u), risco, ampliada
+
+    _, sombra = par_com_faixa("sem base", vao)
+    pintar_faixa(sombra, vao, 0, 92, 100, 94, 86)
+    for tom in (112, 118):
+        iluminada = sombra.copy()
+        pintar_faixa(iluminada, vao, 0, 85, 100, 87, tom)
+        yield "sem base", tom, sombra, iluminada
+
+
 def gravar(entrada, imagens, taxa=10, filtro="null"):
     largura, altura = imagens[0].size
     subprocess.run([

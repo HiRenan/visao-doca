@@ -80,18 +80,77 @@ class TestEvidencia(unittest.TestCase):
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"] for q in quadros], resumo
 
+    def conferir_inconclusivo(self, quadros, resumo):
+        duracao = len(quadros) * 3000
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], duracao)
+        trechos = resumo["intervalos"]
+        self.assertEqual(trechos[0]["limite_inicio"], "arquivo")
+        self.assertEqual(trechos[-1]["limite_fim"], "arquivo")
+        fim = 0
+        for trecho in trechos:
+            self.assertEqual(trecho["inicio_pts"], fim)
+            self.assertGreater(trecho["fim_pts"], fim)
+            fim = trecho["fim_pts"]
+            self.assertEqual(trecho["porta"], "inconclusiva")
+            for campo in ("veiculo", "inicio_porta_pts", "confirmacao_porta_pts",
+                          "confirmacao_veiculo_pts"):
+                self.assertIsNone(trecho[campo])
+        self.assertEqual(fim, duracao)
+        for quadro in quadros:
+            self.assertEqual(quadro["candidato"]["porta"], "inconclusiva")
+            self.assertIsNone(quadro["candidato"]["veiculo"])
+            self.assertFalse(quadro["medidas"]["painel"]["bases_y"])
+
+    def test_apoio_da_base_parcial_nao_confirma_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, apoios_parciais
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                imagens = []
+                for _, _, original, alterada in apoios_parciais(vao):
+                    imagens.extend([original] * 10 + [alterada] * 10 + [original] * 10)
+                self.conferir_inconclusivo(*self.medir(imagens, vao))
+
+    def test_apoio_da_base_completa_com_luz_ou_fechamento_temporario(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                _, fechada = par_com_faixa("fechada", vao)
+                iluminada = fechada.copy()
+                pintar_faixa(iluminada, vao, 15, 85, 85, 87, 130)
+                _, risco = par_com_faixa("sem base", vao)
+                pintar_faixa(risco, vao, 0, 91, 100, 92, 74)
+                completa = risco.copy()
+                pintar_faixa(completa, vao, 0, 91, 100, 93, 74)
+                self.assertEqual(completa.tobytes(), fechada.tobytes())
+                imagens = [fechada] * 10 + [iluminada] * 10 + [fechada] * 10
+                imagens.extend([risco] * 10 + [completa] * 10 + [risco] * 10)
+                quadros, resumo = self.medir(imagens, vao)
+                self.assertEqual(resumo["estado_pts"]["fechada"], 120000)
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 60000)
+                for i, quadro in enumerate(quadros):
+                    porta = "fechada" if i < 30 or 40 <= i < 50 else "inconclusiva"
+                    self.assertEqual(quadro["candidato"]["porta"], porta)
+                    self.assertIsNone(quadro["candidato"]["veiculo"])
+                self.assertEqual([(t["inicio_pts"], t["fim_pts"], t["inicio_porta_pts"],
+                                   t["confirmacao_porta_pts"]) for t in resumo["intervalos"]],
+                                 [(0, 90000, 0, 15000), (90000, 120000, None, None),
+                                  (120000, 150000, 120000, 135000), (150000, 180000, None, None)])
+                for trecho in resumo["intervalos"]:
+                    self.assertIsNone(trecho["veiculo"])
+                    self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
     def test_marca_no_painel_nao_confirma_porta_nem_veiculo(self):
         from cenas_docas import marcas_no_painel
 
         for tipo, vao, original, alterada in marcas_no_painel():
             with self.subTest(tipo=tipo, vao=vao):
                 quadros, resumo = self.medir([original] * 10 + [alterada] * 10 + [original] * 10, vao)
+                self.conferir_inconclusivo(quadros, resumo)
                 for quadro in quadros:
                     candidato = quadro["candidato"]
-                    self.assertEqual(candidato["porta"], "inconclusiva")
-                    self.assertIsNone(candidato["veiculo"])
                     painel = quadro["medidas"]["painel"]
-                    self.assertFalse(painel["bases_y"])
                     if tipo == "conflito":
                         self.assertIn("Conflito", candidato["motivo"])
                         self.assertEqual(painel["juntas_y"], [11, 23, 35, 48])
@@ -99,20 +158,6 @@ class TestEvidencia(unittest.TestCase):
                         self.assertIn("sem fechamento", candidato["motivo"])
                     else:
                         self.assertFalse(painel["juntas_y"])
-                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 90000)
-                trechos = resumo["intervalos"]
-                self.assertEqual(trechos[0]["limite_inicio"], "arquivo")
-                self.assertEqual(trechos[-1]["limite_fim"], "arquivo")
-                fim = 0
-                for trecho in trechos:
-                    self.assertEqual(trecho["inicio_pts"], fim)
-                    self.assertGreater(trecho["fim_pts"], fim)
-                    fim = trecho["fim_pts"]
-                    self.assertEqual(trecho["porta"], "inconclusiva")
-                    for campo in ("veiculo", "inicio_porta_pts", "confirmacao_porta_pts",
-                                  "confirmacao_veiculo_pts"):
-                        self.assertIsNone(trecho[campo])
-                self.assertEqual(fim, 90000)
 
     def test_faixa_clara_nao_interrompe_fechamento_nem_confirma_abertura(self):
         from cenas_docas import RETO, par_com_faixa

@@ -114,6 +114,50 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_apoio_da_base_exige_contraste_e_espessura_na_mesma_faixa(self):
+        from cenas_docas import INCLINADO, RETO, apoios_parciais, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            for tipo, marca, original, alterada in apoios_parciais(vao):
+                with self.subTest(vao=vao, tipo=tipo, marca=marca):
+                    for imagem in (original, alterada):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        painel = medidas["painel"]
+                        self.assertFalse(painel["bases_y"])
+                        self.assertFalse(painel["base_continua"])
+                        if tipo == "sem base":
+                            self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+
+            for tom in (112, 118):
+                _, imagem = par_com_faixa("sem base", vao)
+                pintar_faixa(imagem, vao, 0, 85, 100, 87, tom)
+                self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+                # A sombra fica a um nível do corte, mas há outra faixa distinta.
+                pintar_faixa(imagem, vao, 0, 92, 100, 94, 77)
+                self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+            _, fechada = par_com_faixa("fechada", vao)
+            pintar_faixa(fechada, vao, 15, 85, 85, 87, 130)
+            leitura, medidas = analisar(fechada, vao)
+            self.assertEqual(leitura[:2], ("fechada", None))
+            self.assertEqual(medidas["painel"]["bases_y"], [91])
+
+    def test_apoio_da_base_insuficiente_nao_libera_abertura_em_conflito(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao, tipo in product((RETO, INCLINADO), ("duvida", "conflito")):
+            with self.subTest(vao=vao, tipo=tipo):
+                _, imagem = par_com_faixa(tipo, vao)
+                if tipo == "conflito":
+                    pintar_faixa(imagem, vao, 30, 7, 70, 50, 100)
+                for y in ((91,) if tipo == "conflito" else (10, 24, 37, 47)):
+                    pintar_faixa(imagem, vao, 0, y, 100, y + 1, 74)
+                    pintar_faixa(imagem, vao, 20, y, 80, y + 2, 74)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertTrue(medidas["par_principal_valido"])
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertIn("Conflito", leitura.motivo)
+
     def test_marca_no_painel_preserva_juntas_fortes_e_nao_cria_base(self):
         import numpy as np
         from cenas_docas import marcas_no_painel
