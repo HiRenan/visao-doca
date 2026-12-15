@@ -23,14 +23,14 @@ def par(xa, xb, la=24, lb=36, ha=100, hb=100):
     return [pessoa(xa, 350, ha, la), pessoa(xb, 350, hb, lb)]
 
 
-def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300)):
+def historia(antes, meio, depois, evento, tempos=(0, 100, 200, 300), *, inicio=None):
     # Os rótulos podem mudar na terceira leitura sem mudar as caixas observadas.
     if evento == "troca":
         meio, depois = meio[::-1], depois[::-1]
     elif evento == "substituicao":
         meio = [meio[0], None, meio[1]]
         depois = [depois[0], None, depois[1]]
-    return list(zip(tempos, (antes, antes, meio, depois), strict=True))
+    return list(zip(tempos, (antes if inicio is None else inicio, antes, meio, depois), strict=True))
 
 
 def diagnostico(serie, duracao, hz, *, iou=0.45):
@@ -227,12 +227,66 @@ class TestDuplas(unittest.TestCase):
             self.assertEqual([p["vinculo"] for p in self.amostras[2]["pessoas"]], ["ambiguo"] * 2)
 
     def test_ordem_em_empates_sucessivos_independe_da_orientacao_horizontal(self):
-        for ultimo, n in ((101, 8), (99, 4)):
+        for ultimo in (101, 99):
             serie = []
             for i, dx in enumerate((-2, 2, -2, 2, -2)):
                 altura = (101, 100, 100, 100, ultimo)[i]
                 serie.append((i * 100, [pessoa(700 + dx, 310, 100, 32), pessoa(700 - dx, 356, altura, 37)]))
-            self.conferir(serie, 500, (n, 8 - n, 0, 0))
+            self.conferir(serie, 500, (6, 2, 0, 0))
+            self.assertEqual([p["vinculo"] for p in self.amostras[1]["pessoas"]], ["ambiguo"] * 2)
+
+    def conferir_interrupcao(self, quadros, tempos=(0, 100, 200, 300), hz=10):
+        inicio, antes, meio, depois = quadros
+        _, _, corte, ultimo = tempos
+        fim = 4000 // hz
+        comum = None
+        for evento in ("repouso", "troca", "substituicao"):
+            with self.subTest(evento=evento):
+                serie = historia(antes, meio, depois, evento, tempos, inicio=inicio)
+                entrada = [(t, sorted((p for p in q if p is not None), key=lambda p: p["caixa"])) for t, q in serie]
+                self.conferir(serie, fim, (2, 3 if evento == "substituicao" else 4, 0, 0), hz)
+                observado = entrada, self.amostras, self.rastros, self.mesa
+                if comum is None:
+                    comum = observado
+                self.assertEqual(observado, comum)
+                self.assertEqual([[(p["rastro_id"], p["vinculo"]) for p in a["pessoas"]] for a in self.amostras],
+                                 [[("r1", "novo"), ("r2", "novo")], [("r1", "continuo"), ("r2", "continuo")],
+                                  [("r3", "ambiguo"), ("r4", "ambiguo")], [("r5", "ambiguo"), ("r6", "ambiguo")]])
+                self.assertEqual([(v["rastro_id"], v["inicio_pts"], v["fim_pts"]) for v in self.mesa],
+                                 [("r2", 0, corte), ("r4", corte, ultimo), ("r6", ultimo, fim)])
+                self.assertEqual(self.por_rastro, {"r2": corte / 1000, "r4": (ultimo - corte) / 1000,
+                                                  "r6": (fim - ultimo) / 1000})
+
+    def test_empate_interrompe_mesmo_quando_a_ordem_volta_com_apoio_forte(self):
+        for eixo, sentido, passo in product(("altura", "largura"), (1, -1), (0, 3)):
+            with self.subTest(eixo=eixo, sentido=sentido, passo=passo):
+                quadros = []
+                for i in range(4):
+                    a = (575 if sentido == 1 else 625) + sentido * passo * i
+                    b = a + sentido * 40
+                    if eixo == "altura":
+                        quadros.append(par(a, b, 32, 36, 100, 100 if i == 2 else 102))
+                    else:
+                        quadros.append(par(a, b, 32, 32 if i == 2 else 33, 100, 114))
+                self.conferir_interrupcao(quadros)
+
+    def test_empate_depois_de_pares_unicos_interrompe_a_disputa_dos_mesmos_ids(self):
+        for normal, igual in (((32, 36, 100, 102), (32, 36, 100, 100)),
+                              ((32, 33, 100, 114), (32, 32, 100, 114))):
+            inicio = par(573, 627, *normal)
+            empate = par(576, 624, *igual)
+            self.conferir_interrupcao([inicio, empate, empate, par(576, 624, *normal)])
+
+    def test_ordem_antes_do_empate_nao_atravessa_outra_dupla_confirmada(self):
+        ab, unicos, ac = (653, 701, 596), (650, 704, 596), (647, 704, 599)
+        for meio, n in ((ac, 30), (unicos, 26)):
+            xs = [ab] * 3 + [unicos] + [meio] * 3 + [unicos] + [ab] * 3
+            serie = [(i * 100, [pessoa(a, 350, 101 if i < 3 or i == 10 else 100, 26),
+                                pessoa(b, 350, 100, 38), pessoa(c, 350, 100, 40)])
+                     for i, (a, b, c) in enumerate(xs)]
+            self.conferir(serie, 1100, (n, 30 - n, 0, 0))
+            self.assertEqual([p["vinculo"] for p in self.amostras[9]["pessoas"]],
+                             ["continuo"] * 3 if meio == ac else ["continuo", "ambiguo", "ambiguo"])
 
     def test_inversao_na_borda_do_raio_separa_visitas_nas_tres_historias(self):
         for d in (49, 49.0001, 49.5, 50, 50.0001):
@@ -268,8 +322,8 @@ class TestDuplas(unittest.TestCase):
                 meio = par(a, b, *igual) if empatar else antes
                 depois = par(a - dx * sentido, b + dy * sentido, *(inversa if inverter else normal))
                 serie = historia(antes, meio, depois, "troca" if inverter else "repouso")
-                apoio = opcoes == 4 and not inverter
-                continua = apoio or (not empatar and not inverter)
+                continua = not empatar and not inverter
+                apoio = opcoes == 4 and continua
                 # O último passo também pode formar dois pares únicos.
                 n = 2 + 2 * continua + 2 * (apoio or opcoes == 2)
                 self.conferir(serie, 400, (n, 6 - n, 0, 0))
@@ -285,7 +339,7 @@ class TestDuplas(unittest.TestCase):
             with self.subTest(t=t, altura=altura, empate=empatar):
                 lacuna = t == 438
                 inversao_visivel = altura == 98 and not lacuna
-                apoio = t == 400 and altura == 102
+                apoio = t == 400 and altura == 102 and not empatar
                 depois = par(575, 623, 32, 36, 100, altura)
                 evento = "troca" if inversao_visivel else "repouso"
                 serie = historia(antes, empate if empatar else antes, depois, evento, (0, 125, 250, t))
@@ -308,7 +362,49 @@ class TestDuplas(unittest.TestCase):
                     self.conferir(serie, 400, (2, 4, 0, 0) if empatar or h == 98 else (4, 2, 0, 0))
                     self.conferir([(t - 100, q) for t, q in serie[1:]], 300, (0, 4, 0, 0))
 
-    def test_empate_de_ordem_conhecida_exige_apoio_seguinte_nas_tres_historias(self):
+    def test_tamanho_na_disputa_seguinte_veta_mesmo_acima_do_limite_de_movimento(self):
+        antes = par(575, 615, 32, 36)
+        for x in (620, 620.0001, 621, 626):
+            for larguras in ((33, 35), (32, 50)):
+                with self.subTest(x=x, larguras=larguras):
+                    self.conferir_interrupcao([antes] * 3 + [par(575, x, *larguras)])
+            # Larguras estáveis. Com mais de 5 px, só o último passo perde o vínculo.
+            serie = historia(antes, antes, par(575, x, 32, 36), "repouso")
+            self.conferir(serie, 400, (6, 0, 0, 0) if x == 620 else (4, 2, 0, 0))
+            self.assertEqual(self.por_rastro, {"r2": 0.4} if x == 620 else {"r2": 0.3, "r4": 0.1})
+
+    def test_veto_de_tamanho_respeita_cobertura_e_independe_do_passo_de_apoio(self):
+        antes = par(575, 615, 32, 36)
+        for t, larguras in product((400, 401, 438), ((33, 35), (32, 50), (32, 36))):
+            with self.subTest(t=t, larguras=larguras):
+                tempos = (0, 125, 250, t)
+                depois = par(575, 615, *larguras)
+                serie = historia(antes, antes, depois, "repouso", tempos)
+                if t == 438:
+                    self.conferir(serie, 500, (4, 2, 0, 0), hz=8, lacunas=(250,))
+                    self.assertEqual(self.por_rastro, {"r2": 0.25, "r4": 0.062})
+                elif larguras == (32, 36):
+                    self.conferir(serie, 500, (6, 0, 0, 0) if t == 400 else (4, 2, 0, 0), hz=8)
+                else:
+                    self.conferir_interrupcao([antes] * 3 + [depois], tempos, hz=8)
+
+    def test_veto_de_tamanho_exige_disputa_e_continuacao_inequivoca(self):
+        antes = par(575, 615, 32, 36)
+        for larguras in ((33, 35), (32, 50)):
+            # Dois pares únicos não estão em disputa. A inversão ainda veta.
+            unicos = par(564, 626, *larguras)
+            self.conferir(historia(antes, antes, unicos, "repouso"), 400, (6, 0, 0, 0))
+            self.assertEqual(self.por_rastro, {"r2": 0.4})
+            inversa = par(564, 626, *larguras[::-1])
+            self.conferir(historia(antes, antes, inversa, "troca"), 400, (4, 2, 0, 0))
+            self.assertEqual(self.por_rastro, {"r2": 0.2, "r4": 0.2})
+            terceiro = par(575, 621, *larguras) + [pessoa(660, 350, 100, 22)]
+            equidistante = [pessoa(575, 350, 100, larguras[0]), pessoa(595, 375, 100, larguras[1])]
+            for fim in (terceiro, equidistante):
+                self.conferir(historia(antes, antes, fim, "repouso"), 400, (4, 2, 0, 0))
+                self.assertEqual(self.por_rastro["r2"], 0.3)
+
+    def test_empate_de_ordem_conhecida_interrompe_antes_da_lacuna_ou_do_avanco(self):
         for hz, b, x, h, tempos in ((8, 623, 623, 98, (0, 125, 250, 438)), (10, 615, 621, 102, (0, 100, 200, 300))):
             antes, empate = [par(575, b, 32, 36, 100, altura) for altura in (102, 100)]
             depois = par(575, x, 32, 36, 100, h)

@@ -237,24 +237,26 @@ def associar(ativos, rastros, pts, pontos, seguintes, tolerancia, passo):
         if not distintas(antes) or not distintas(agora) or not estaveis(antes, agora):
             continue
         a, b = (disponiveis[p] for p in antes)
-        atual = ordem_dimensoes(agora)
-        dimensoes = combinar_ordens(ordem_anterior(a, b), atual)
-        if dimensoes is None:
+        dimensoes = ordem_dimensoes(agora)
+        # Uma inversão ou o empate de uma dimensão antes distinta interrompe
+        # os dois IDs agora, mesmo se a ordem voltar no próximo passo.
+        if combinar_ordens(ordem_anterior(a, b), dimensoes) != dimensoes:
             continue
         if futuras is None:
             futuras, destinos = passo_seguinte(ativos, pontos, seguintes, tolerancia, passo)
         depois = futuras.get(agora)
         if depois is None:
-            # Se o histórico desempata uma dimensão, só o próximo passo forte
-            # sustenta o vínculo. Uma dimensão sempre igual não exige esse apoio.
-            if dimensoes != atual or not a.confirmou_com(b, antes[0].pts):
+            if not a.confirmou_com(b, antes[0].pts):
                 continue
             depois = continuacao_direta(agora, destinos)
-        elif not distintas(depois) or not estaveis(agora, depois):
-            continue
-        # Mesmo com apoio anterior, uma inversão já visível veta o passo.
-        if depois and combinar_ordens(dimensoes, ordem_dimensoes(depois)) is None:
-            continue
+        if depois is not None:
+            # Uma continuação em disputa pode contradizer o tamanho mesmo
+            # sem dar apoio. Em dois pares únicos só a inversão serve de veto.
+            disputa = any(len(destinos[o]) > 1 for o in agora)
+            if disputa and (not distintas(depois) or not estaveis(agora, depois)):
+                continue
+            if combinar_ordens(dimensoes, ordem_dimensoes(depois)) is None:
+                continue
         escolhidos.update(zip(agora, antes))
         a.dupla = Dupla(pts, b.id, dimensoes)
         b.dupla = Dupla(pts, a.id, (-dimensoes[0], -dimensoes[1]))
