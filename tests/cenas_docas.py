@@ -1,0 +1,111 @@
+"""Desenhos de controle em coordenadas do vão, sem usar o extrator de sinais."""
+
+import json
+import subprocess
+
+from PIL import Image, ImageDraw
+
+
+RETO = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+INCLINADO = [[0.25, 0.13], [0.71, 0.18], [0.86, 0.82], [0.16, 0.74]]
+
+
+def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
+    imagem = Image.new("L", tamanho, fundo)
+    desenho = ImageDraw.Draw(imagem)
+
+    def ponto(x, y):
+        a, b, c, d = vao
+        return tuple(round(dim * (
+            (100 - y) * ((100 - x) * a[i] + x * b[i])
+            + y * ((100 - x) * d[i] + x * c[i])
+        ) / 10000) for i, dim in enumerate(tamanho))
+
+    def forma(cor, *vertices):
+        desenho.polygon([ponto(x, y) for x, y in vertices], fill=cor + brilho)
+
+    def bloco(x0, y0, x1, y1, cor):
+        forma(cor, (x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+    bloco(0, 0, 100, 100, 130)
+    if tipo in ("fechada", "sem base", "mascara", "conflito", "centro", "baixo contraste"):
+        x = 23 if tipo == "centro" else 0
+        for y in (11, 23, 35, 48, 61, 74, 91):
+            if tipo == "sem base" and y > 80:
+                continue
+            bloco(x, y, 100 - x, y + 2, 120 if tipo == "baixo contraste" else 54)
+        if tipo == "mascara":
+            bloco(31, 20, 66, 98, 176)
+
+    if tipo in ("livre", "passagem", "duvida", "conflito", "parcial", "reflexo"):
+        if tipo not in ("duvida", "conflito"):
+            # Edifícios e janelas distantes em alturas diferentes.
+            for i, x in enumerate((5, 19, 38, 55, 68, 84)):
+                y = 13 + (i % 3) * 6
+                bloco(x, y, x + 10, 50, 93)
+                bloco(x + 2, y + 5, x + 6, y + 12, 197)
+        forma(191, (40, 51), (60, 51), (90, 100), (10, 100))
+        if tipo == "passagem":
+            forma(62, (27, 39), (42, 39), (47, 96), (19, 96))
+            bloco(30, 25, 40, 41, 87)
+        if tipo == "reflexo":
+            bloco(20, 8, 65, 96, 255)
+        if tipo == "parcial":
+            bloco(11, 10, 14, 85, 40)
+            bloco(11, 10, 87, 14, 40)
+
+    if tipo in ("veiculo", "moldura", "corredor", "soleira coberta", "lateral coberta"):
+        bloco(13, 12, 87, 88, 55)
+        bloco(16, 16, 84, 85, 112)
+        if tipo != "moldura":
+            bloco(35, 30, 65, 53, 73)
+            forma(179, (35, 53), (65, 53), (84, 85), (16, 85))
+        if tipo == "corredor":
+            forma(179, (35, 53), (65, 53), (93, 100), (7, 100))
+            bloco(0, 86, 100, 100, 179)
+        if tipo == "soleira coberta":
+            bloco(0, 84, 100, 100, 150)
+        if tipo == "lateral coberta":
+            bloco(6, 24, 21, 73, 130)
+    if tipo == "saturada":
+        bloco(0, 0, 100, 100, 255)
+    return imagem.convert("RGB")
+
+
+def gravar(entrada, imagens, taxa=10, filtro="null"):
+    largura, altura = imagens[0].size
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{largura}x{altura}", "-r", str(taxa), "-i", "pipe:0",
+        "-vf", filtro, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0",
+        "-threads", "1", "-fps_mode", "passthrough", "-video_track_timescale", "30000",
+        str(entrada),
+    ], input=b"".join(imagem.tobytes() for imagem in imagens), check=True, timeout=30)
+
+
+def duas_docas(entrada, config):
+    """MP4 de 4,9 s, com PTS inicial em 1,2 s e uma lacuna no meio da abertura."""
+    docas = {}
+    for lado, (nome, vao) in enumerate((("A", RETO), ("B", INCLINADO))):
+        docas[nome] = {
+            "vao": [[(lado + x) / 2, y] for x, y in vao],
+            "trabalho": [[(lado + x) / 2, y] for x, y in ((0.1, 0.9), (0.9, 0.9), (0.5, 1))],
+            "proximidade": [[(lado + x) / 2, y] for x, y in ((0, 0.8), (1, 0.8), (0.5, 1))],
+            "direcao_carga": [[(lado + 0.5) / 2, 0.7], [(lado + 0.5) / 2, 0.95]],
+        }
+    dados = {
+        "cameras": {"ensaio": ["A", "B"]},
+        "calibracao": {"ensaio": {"area_util": [0, 0, 1, 1], "docas": docas}},
+    }
+    config.write_text(json.dumps(dados), encoding="utf-8")
+    imagens = []
+    direita = cena("veiculo", (320, 240), INCLINADO, brilho=17)
+    for tipo, quantidade in (
+        ("fechada", 8), ("livre", 8), ("passagem", 2), ("livre", 7),
+        ("veiculo", 8), ("duvida", 8), ("fechada", 2),
+    ):
+        quadro = Image.new("RGB", (640, 240))
+        quadro.paste(cena(tipo, (320, 240)), (0, 0))
+        quadro.paste(direita, (320, 0))
+        imagens.extend([quadro] * quantidade)
+    gravar(entrada, imagens, filtro=r"setpts=PTS+12+gte(N\,6)+5*gte(N\,35)")

@@ -4,6 +4,8 @@ O Visão Doca verifica o ambiente e processa um MP4 local por vez em CPU. O coma
 
 Para experimentar a detecção de pessoas, use [calibração e observações locais](docs/observacoes.md). Os comandos opcionais `projetar` e `observar` gravam arquivos separados. O vídeo com relógio e o JSON 1.0 continuam sem análise visual.
 
+O [ensaio de estados das docas em CPU](docs/estados.md) usa controles sintéticos para testar a leitura da porta e do veículo. O módulo experimental `visao_doca.estados` grava as medidas e os intervalos em outro arquivo local. A avaliação nas câmeras continua pendente.
+
 Consulte as [regras de revisão](docs/regras.md) e o [contrato JSON com exemplos sintéticos](docs/contrato-json.md) da futura análise local.
 
 ## Verificar o ambiente

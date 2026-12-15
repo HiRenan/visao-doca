@@ -1,0 +1,152 @@
+# Ensaio de estados das docas em CPU
+
+O módulo experimental `visao_doca.estados` mede a estrutura visível no vão de cada doca em todos os quadros de um MP4 local. O resultado é um diagnóstico em JSONL para conferir os sinais, a persistência e as lacunas. Os controles sintéticos mostraram uma limitação importante. **Em uma das vistas, o baú e um corredor com degrau deram a mesma leitura de porta aberta com veículo incerto.** A avaliação em câmeras depende de calibração conferida e referência humana independente.
+
+O ensaio não avalia transferência, pessoas ou alertas. Um compartimento visível pode estar parado. O vídeo com relógio e o JSON 1.0 de `processar` e o JSONL de pessoas de `observar` permanecem independentes.
+
+## Reproduzir os exemplos e o contraexemplo do corredor
+
+Use o [ambiente do projeto](../README.md#verificar-o-ambiente), o FFmpeg com os filtros descritos em [observações locais](observacoes.md) e NumPy. Pillow só é necessário aqui para desenhar os exemplos. O ensaio dispensa modelos e ONNX Runtime. As versões usadas foram Python 3.13.5, FFmpeg e FFprobe 8.0.1, NumPy 2.2.1 e Pillow 11.3.0. A ajuda funciona só com a biblioteca padrão.
+
+Na raiz do projeto, rode em PowerShell. Cada execução cria uma pasta temporária nova fora do repositório.
+
+```powershell
+python -m visao_doca.estados --help
+$pasta = Join-Path ([IO.Path]::GetTempPath()) ("ensaio docas " + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $pasta | Out-Null
+python -c "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; from cenas_docas import duas_docas; from reserva_docas import reserva; p = Path(sys.argv[1]); duas_docas(p/'duas.mp4', p/'duas.json'); reserva(p/'reserva.mp4', p/'reserva.json')" "$pasta"
+python -c "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; from reserva_docas import corredor; p = Path(sys.argv[1]); corredor(p/'corredor.mp4', p/'corredor.json')" "$pasta"
+python -m visao_doca.estados "$pasta/duas.mp4" --camera ensaio --config "$pasta/duas.json" --saida "$pasta/duas.jsonl"
+python -m visao_doca.estados "$pasta/reserva.mp4" --camera vista --config "$pasta/reserva.json" --saida "$pasta/reserva.jsonl"
+python -m visao_doca.estados "$pasta/corredor.mp4" --camera vista --config "$pasta/corredor.json" --saida "$pasta/corredor.jsonl"
+$linhas = Get-Content -LiteralPath "$pasta/duas.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
+$reserva = Get-Content -LiteralPath "$pasta/reserva.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
+$corredor = Get-Content -LiteralPath "$pasta/corredor.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }
+$linhas[-2].intervalos | Format-Table inicio_s, fim_s, porta, veiculo, confirmacao_porta_s, confirmacao_veiculo_s
+$linhas[-1].estado_pts | Format-List
+($linhas | Where-Object { $_.tempo_s -eq 2.6 }).docas.A | ConvertTo-Json -Depth 8
+$reserva[-1].estado_s | Format-List
+$corredor[-1].intervalos | Format-Table inicio_s, fim_s, porta, veiculo, confirmacao_veiculo_s
+[pscustomobject]@{
+    Veiculo_2_6s = ($linhas | Where-Object { $_.tempo_s -eq 2.6 }).docas.A.medidas.contorno.borda_oposta_soleira
+    Bau_2s = ($reserva | Where-Object { $_.tempo_s -eq 2 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Original_0s = ($corredor | Where-Object { $_.tempo_s -eq 0 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Claro_1s = ($corredor | Where-Object { $_.tempo_s -eq 1 }).docas.D.medidas.contorno.borda_oposta_soleira
+    Original_2s = ($corredor | Where-Object { $_.tempo_s -eq 2 }).docas.D.medidas.contorno.borda_oposta_soleira
+} | Format-List
+python -m unittest discover -s tests -p "*estados.py" -v
+```
+
+Use a [calibração existente](observacoes.md#como-calibrar-uma-vista). O comando exige um arquivo novo em diretório existente. Retorna 0 em caso de sucesso, 1 para falha de execução e 2 para uso inválido. Só publica o diagnóstico após conferir a decodificação até o último quadro. Guarde os arquivos localmente, fora do Git. Mesmo sem imagens ou caminhos, o JSONL contém identificadores e geometria da câmera.
+
+### O que conferir no primeiro exemplo
+
+A origem é 36 000 passos em uma escala de 30 000 passos/s. O primeiro quadro aparece em 0 s no ensaio. Há 43 quadros com espaçamentos irregulares. Cada doca deve somar exatamente 147 000 passos, ou 4,9 s.
+
+| Doca | Fechada | Aberta com veículo | Aberta sem veículo | Inconclusivo |
+| --- | ---: | ---: | ---: | ---: |
+| A | 0,9 s | 0,8 s | 1,5 s | 1,7 s |
+| B | 0 s | 4,3 s | 0 s | 0,6 s |
+
+Na doca A, a passagem entre 1,7 e 1,9 s encobre uma aresta. A abertura volta a ser visível em 1,9 s e se confirma em 2,4 s. O compartimento aparece em 2,6 s e se confirma em 3,1 s. Aos 3,4 s a porta continua visível e o veículo fica incerto. Ambas as docas têm uma lacuna de 3,5 a 4,1 s. Em A, o painel visto nos últimos 0,2 s fica sem confirmação. Na doca B, o compartimento permanece visível dos dois lados da lacuna.
+
+### O que conferir no exemplo de reserva
+
+As nove cenas duram 1 s cada e usam outra projeção, espaçamento, cores e resolução. Ficaram separadas dos ajustes. O painel ocupou 1 s de porta fechada. Dos **8 s inconclusivos**, 5 s ainda tiveram abertura visível com veículo incerto. São o pátio, o baú, o baú com a lateral coberta, o piso sem contexto e o corredor com degrau. A porta ficou inconclusiva no painel obstruído, na moldura sem profundidade e no reflexo.
+
+O baú completo continuou sem confirmação. Também se perdeu 1 s de pátio livre. Nessa projeção, as bordas se unem e parte do detalhe fica dentro de outros contornos. No primeiro quadro do pátio, o detalhe bruto foi de 27,9%, 26,5% e 21,0% nos três terços. O detalhe independente foi de 24,4%, 0% e 0%. O pátio detalhado da doca A no primeiro exemplo manteve a leitura de abertura sem veículo.
+
+O recorte influencia a separação das bordas na redução. Com o mesmo vídeo e os mesmos vértices, a leitura anterior reconheceu o pátio em um de seis recortes. Ao excluir contornos internos, esse único acerto também se perdeu. Com `area_util` igual a `[0.025, 0.02, 0.975, 1]` e redução para 640 × 371, o detalhe independente à esquerda caiu de 4,30% para 0,78% no primeiro quadro. Nos seis recortes, a porta continuou aberta nesse segundo.
+
+### Quando o corredor parece um compartimento
+
+No vídeo de 3 s, apenas o piso do corredor muda no segundo central, de RGB (70, 64, 58) para (94, 88, 82). O vão permanece aberto. Com o piso original, o veículo fica incerto. **Com o piso claro há 1 s de falsa presença de veículo**, desde 1 s com confirmação em 1,5 s. Os comandos acima mostram os intervalos e o apoio da segunda borda da soleira no primeiro quadro de cada trecho.
+
+| Cena | Instante | Apoio | Leitura de veículo |
+| --- | ---: | ---: | --- |
+| Compartimento da doca A | 2,6 s | 89,5% | Presente |
+| Baú da reserva | 2 s | 12,8% | Incerto |
+| Corredor original | 0 e 2 s | 2,6% | Incerto |
+| Corredor mais claro | 1 s | 89,7% | Presente por engano |
+
+O baú e o corredor têm laterais, travessas, cantos e arestas de piso compatíveis com um compartimento. O contraste do degrau altera o apoio da segunda borda e pode fazê-lo ultrapassar os 80% da regra. Os demais sinais medidos nesses casos não distinguem de forma confiável um degrau fixo de uma soleira de veículo. Essa distinção precisa de contexto da câmera e conferência com uma referência independente. Os controles sintéticos não medem desempenho em gravações reais.
+
+## Ler o diagnóstico
+
+- A primeira linha traz `metadados` com os vértices dos vãos no quadro original, área útil, recorte e dimensões em pixels, origem, escala e duração. A leitura usa a área útil com lado maior de 640 pixels, sem rotação pelos metadados.
+- Uma linha por quadro traz `pts_original`, `pts` relativo à origem, `tempo_s` e, para cada doca, `medidas` e `candidato`. O candidato inclui o motivo da leitura instantânea. Para repetir a observação, use a mesma geometria e o mesmo PTS. Divida `pts` por `escala_pts` para obter os segundos.
+- As últimas linhas, uma por doca, registram `intervalos`, `estado_pts` e `estado_s`. Cada trecho inclui o início e exclui o fim. Os limites indicam `arquivo`, `observado` ou `lacuna` junto a uma incerteza. A soma exata usa os inteiros em `estado_pts`. Quando `porta` é `aberta` e `veiculo` é `null`, a duração conta em `inconclusivo`.
+
+A persistência de **0,5 s** e o intervalo máximo de **0,25 s** são hipóteses técnicas deste ensaio. O primeiro PTS com evidência e o primeiro PTS que confirma sua continuidade ficam separados. A classificação confirmada vale desde o início observado. A porta pode continuar aberta durante vários trechos de veículo. Nesse caso, `inicio_porta_s` e `confirmacao_porta_s` referem-se à abertura inteira, mesmo se a confirmação cair em outro trecho. Para o veículo, use `inicio_s` do trecho e `confirmacao_veiculo_s`. Os campos equivalentes em passos terminam em `_pts`. Uma confirmação ausente fica nula.
+
+Se a distância até o próximo PTS ou até o fim da gravação exceder 0,25 s, todo esse intervalo fica inconclusivo. Uma lacuna interrompe a confirmação. A exposição de um único quadro longo não estabelece persistência. Abaixo de quatro quadros por segundo, mesmo uma cena nítida pode ficar inteiramente inconclusiva.
+
+## Sinais e limites da estimativa
+
+O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados. Descartam-se as três células externas de cada lado. As coordenadas abaixo são índices dessa grade. O apoio é a fração de pontos com borda ao longo do segmento testado. Todos os critérios são heurísticos.
+
+| Sinal | Critério local |
+| --- | --- |
+| Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
+| Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
+| Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, com a primeira antes de 45, a última em 45 ou depois e extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
+| Abertura | As duas arestas de maior apoio, uma de cada lado, convergem para o fundo entre as linhas 56 e 82. Exige-se inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% por lado e separação de pelo menos 40 na linha 82. Outro par que atenda aos mesmos limites pode indicar conflito com o painel. |
+| Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
+| Piso livre | Apoio ≥ 75% na extensão das duas arestas até a base e ≥ 4% de detalhe independente em cada terço do fundo. Duas laterais, ou uma lateral com travessa, impedem concluir ausência de veículo. |
+
+Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela linha central, arredondada para baixo. Um centro na linha 84 fica fora das duas regiões. O apoio bruto na base pode ser alto mesmo sem uma faixa própria de fechamento. Uma pequena mudança de projeção perto desse limite pode deixar um painel completo inconclusivo.
+
+Nas juntas completas e nas laterais, o ensaio percorre os centros de 8 a 83 de cima para baixo. Mantém o primeiro e escolhe cada próximo a pelo menos sete linhas do anterior. Se encontrar três ou mais, usa o maior centro elegível como última junta. Assim preserva o espaçamento e cobre a maior extensão possível. Se existir uma trinca válida entre os centros medidos, a distribuição será reconhecida. Essa garantia só vale depois de separar as faixas. Marcas que se fundem na imagem podem formar um único centro.
+
+A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Como conferir a profundidade
+
+Em `medidas`, `esquerda` e `direita` registram a reta de maior apoio de cada lado. Em empate, vence a que tem mais pontos na posição exata dentro da própria metade do vão. Cada registro traz a posição horizontal `x82`, a inclinação, a fração de linhas com apoio de 56 a 82 (`apoio`) e de 85 a 96 (`apoio_base`).
+
+- `par_principal_valido=true` indica que as duas retas têm pelo menos 22 apoios em 27 e estão separadas por pelo menos 40 células na linha 82. Só esse par permite prosseguir para a leitura de abertura e veículo, após descartar conflitos com o painel.
+- Se essas retas estiverem próximas demais, o ensaio verifica a reta mais à esquerda e a mais à direita entre as que atingem o apoio mínimo. Esse par tem a maior separação possível. Quando alcança 40 células, `par_alternativo` registra as duas retas com seus próprios apoios. **A alternativa só sustenta uma decisão de conflito.** Sem evidência de painel, a porta continua inconclusiva.
+
+Rode `python -m unittest discover -s tests -p "test_ensaio_estados.py" -k arestas_internas -v`. No pátio com barras horizontais, um trapézio interno aparece de 1 a 1,7 s. Em 1,3 s, as retas principais têm 27 apoios cada, mas ficam nas colunas 31 e 68, a 37 células de distância. O par alternativo em 21 e 78 tem 24 apoios por lado. As juntas completas em 10, 24 e 46 entram em conflito com a profundidade. Os 27 quadros formam um intervalo inconclusivo de 2,7 s, sem confirmação de porta ou veículo.
+
+A tolerância de duas células pode dar apoio a outras retas mesmo sem uma segunda borda desenhada. Em dois controles de 9,6 s com trapézios de larguras diferentes, a abstenção eliminou 2,4 s de falso fechamento no pátio com barras e retirou 2,4 s de fechamento correto no painel fechado.
+
+### Quando uma obstrução simula abertura
+
+Uma obstrução pode esconder o centro do painel e produzir as duas arestas convergentes. Se houver juntas completas distribuídas em altura, essas arestas já indicam conflito. Se o centro perder apoio, o ensaio verifica a mesma distribuição nas duas laterais e exige também uma faixa distinta de fechamento na base, com apoio central. Essa combinação deixa a porta **inconclusiva**. Para confirmar fechamento, continua sendo necessário observar as juntas também no centro.
+
+Confira estes campos de `medidas.painel` no mesmo quadro do candidato.
+
+- `juntas_y` e `bases_y` dão as posições das faixas com apoio nas três regiões na mesma linha após aplicar a tolerância. Uma faixa lateral que contém uma dessas posições de base fica fora da contagem de juntas laterais.
+- `juntas_laterais_y` registra as linhas com apoio de pelo menos 75% dos dois lados, a até uma célula do centro de cada faixa lateral. Isso evita combinar máximos de alturas diferentes ou apenas as pontas de faixas desalinhadas.
+- `apoio_juntas_laterais` traz, na mesma ordem, as frações de apoio à esquerda, no centro e à direita. No controle de passagem sobre o painel, em 1,3 s, a junta na linha 35 teve 100%, 38,3% e 100%. As seis juntas laterais continuaram alinhadas e a base permaneceu na linha 91.
+
+Para reproduzir esse controle, rode `python -m unittest discover -s tests -p "test_ensaio_estados.py" -k passagem_sobre_painel -v`. Na sequência de 27 quadros, a porta está fechada de 0 a 1 s e de 1,7 a 2,7 s, com confirmações em 0,5 e 2,2 s. Nos sete quadros cobertos, `candidato.porta` e a `porta` do intervalo ficam inconclusivas por conflito. O início do trecho é 1 s. O início da evidência de porta e as duas confirmações ficam nulos. Confira esses campos e o motivo, pois os mesmos 21 000 passos em `inconclusivo` também seriam possíveis com abertura confirmada e veículo incerto.
+
+Para testar uma marca próxima da última junta, use o mesmo comando com `-k marca_perto_da_ultima_junta`. Dos centros 11, 27, 42 e 48, o ensaio conserva 11, 27 e 48. As linhas 42 e 48 estão a apenas seis células uma da outra. A linha 48 permite cruzar a linha 45 e atingir 37 células de extensão. Com a marca só nas laterais ou em toda a largura, a passagem continua inconclusiva por conflito e os vinte quadros descobertos continuam fechados.
+
+**Limites do alinhamento.** Só as juntas laterais exigem proximidade dos centros de cada lado. Nas completas, as pontas de faixas desencontradas podem se sobrepor após a tolerância. Em um controle com base e quatro barras, deslocar os trechos centrais duas linhas para baixo e os direitos cinco produziu `juntas_y=[14,29,49,68]` e `juntas_laterais_y=[]`. Houve falso fechamento por 0,8 s no fundo liso e conflito com o piso em perspectiva.
+
+Uma linha na base ou uma junta isolada não basta para o conflito lateral. Com a base oculta, uma obstrução ainda pode simular abertura. Em um vão realmente aberto, marcas alinhadas nas duas paredes e uma linha contínua na base podem levar à abstenção. Nos controles com marcas próximas, o tempo de abertura reconhecido caiu de 4,8 s para 2,4 s tanto no pátio quanto no piso sem contexto. Os 2,4 s com base visível ficaram inconclusivos em cada cena.
+
+### Quando o fundo fornece evidência de pátio livre
+
+Nas linhas 10 a 49, `detalhe_fundo` mede a fração bruta de bordas em cada terço. Com as duas arestas até a base, 4% por terço já sinalizam conflito se também houver evidência de compartimento. Para concluir ausência de veículo, `detalhe_independente` exige contornos expostos ao exterior.
+
+1. A medição agrupa as bordas pelos oito vizinhos no vão interno inteiro. Nas regiões sem bordas, só une vizinhos horizontais ou verticais. Assim, uma ligação diagonal fecha o contorno.
+2. Uma região sem bordas dá acesso ao exterior se alcançar pelo menos dois lados da grade interna. Um único lado pode completar o contorno de um objeto cortado pelo enquadramento. Conta como exposto o contorno que toca o limite da grade ou tem um ponto vizinho, na horizontal ou na vertical, de uma região com acesso ao exterior.
+3. Cada contorno exposto contribui só com os pontos do terço em que tem mais pontos nas linhas de medição. Empates ficam de fora.
+
+Nos testes, os espaços entre os braços e o tronco de uma silhueta e as marcas internas de uma placa deixaram de fornecer evidência independente. A porta permaneceu aberta com veículo incerto. **O recorte e a resolução ainda podem fragmentar uma obstrução.** Três tiras ligadas apenas nos 2% superiores do vão produziram as mesmas medidas que três tiras separadas. A ligação ficou na margem descartada de 3%. Houve 0,7 s de falsa ausência no vídeo de sete quadros a 10 Hz. Quando a ligação chegou a 6% da altura, o veículo ficou incerto. Uma borda pouco contrastada também pode desaparecer, e contornos de objetos distintos podem se unir na redução.
+
+## Custo local
+
+Medianas de três execuções por exemplo em Windows, com leitura, medição e gravação. O tempo decorrido inclui os subprocessos de vídeo. O tempo de CPU do Python exclui esses subprocessos. A geração dos vídeos ficou fora das duas medições.
+
+| Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
+| --- | --- | ---: | ---: | ---: |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,72 s | 0,52 s | 129 033 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,71 s | 0,50 s | 170 905 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,51 s | 0,30 s | 58 103 bytes |
+
+São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

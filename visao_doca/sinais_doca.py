@@ -1,0 +1,293 @@
+"""Medições heurísticas em uma grade percentual interna ao vão calibrado."""
+
+from math import dist
+
+import numpy as np
+
+from .geometria import Transformacao
+
+
+def menor_borda(pontos):
+    return min(dist(p, q) for p, q in zip(pontos, pontos[1:] + pontos[:1]))
+
+
+class Grade:
+    def __init__(self, vao, t: Transformacao):
+        originais = [(x * t.quadro[0], y * t.quadro[1]) for x, y in vao]
+        cantos = [t.projetar(p) for p in vao]
+        self.menor = min(menor_borda(originais), menor_borda(cantos))
+        self.tamanho = t.tamanho
+        # Mesma interpolação das faixas da calibração, nos centros das células.
+        a, b, c, d = np.asarray(cantos)
+        u = (np.arange(3, 97) + 0.5) / 100
+        topo = a + (b - a) * u[:, None]
+        base = d + (c - d) * u[:, None]
+        pontos = topo + (base - topo) * u[:, None, None]
+        self.completa = bool(((pontos >= 0) & (pontos < t.tamanho)).all())
+        self.x, self.y = np.moveaxis(pontos.astype(int), 2, 0)
+
+    def medir(self, rgb: bytes) -> dict:
+        medidas = {"menor_borda_px": self.menor, "grade_completa": self.completa}
+        if self.menor < 48 or not self.completa:
+            return medidas
+        largura, altura = self.tamanho
+        quadro = np.frombuffer(rgb, dtype=np.uint8).reshape(altura, largura, 3)
+        r, g, b = quadro[self.y, self.x].astype(np.float32).transpose(2, 0, 1)
+        luz = np.zeros((100, 100), dtype=np.float32)
+        luz[3:97, 3:97] = 0.299 * r + 0.587 * g + 0.114 * b
+        medidas.update(medir_luz(luz))
+        limiar = max(10, 0.18 * medidas["contraste"])
+        # Não deixar sombras ou marcações de fora da margem entrarem nas diferenças.
+        gx = np.zeros_like(luz)
+        gy = np.zeros_like(luz)
+        gx[3:97, 4:96] = luz[3:97, 5:97] - luz[3:97, 3:95]
+        gy[4:96, 3:97] = luz[5:97, 3:97] - luz[3:95, 3:97]
+        dx, dy = np.abs(gx), np.abs(gy)
+        horizontais = (dy >= limiar) & (dy > 2 * dx)
+        verticais = (dx >= limiar) & (dx > 2 * dy)
+        inclinadas = (dx >= limiar) & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
+        bordas = (dx >= limiar) | (dy >= limiar)
+        medidas.update({
+            "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
+            "painel": painel(alargar(horizontais)),
+            **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
+            "contorno": contorno(horizontais, verticais, gy),
+            **detalhes_fundo(bordas[:, 3:97]),
+        })
+        return medidas
+
+
+def medir_luz(luz):
+    def contraste(regiao):
+        minimo, maximo = np.percentile(regiao, [1, 99])
+        return float(maximo - minimo)
+
+    regioes = {}
+    for nome, x in (("esquerda", slice(3, 20)), ("centro", slice(20, 80)), ("direita", slice(80, 97))):
+        for faixa, y in (("painel", slice(3, 85)), ("base", slice(85, 97))):
+            parte = luz[y, x]
+            regioes[faixa + "_" + nome] = {
+                "contraste": contraste(parte),
+                "extremos": float(((parte <= 4) | (parte >= 251)).mean()),
+            }
+    return {"contraste": contraste(luz[3:97, 3:97]), "regioes": regioes}
+
+
+def alargar(mascara):
+    """Aceitar um desvio transversal de uma célula ao medir o apoio."""
+    ampliada = mascara.copy()
+    ampliada[1:] |= mascara[:-1]
+    ampliada[:-1] |= mascara[1:]
+    return ampliada
+
+
+def centros_faixas(linhas, bases_ocupadas=()):
+    # O gradiente e a tolerância podem espalhar a mesma transição por
+    # várias linhas. Cada faixa contínua tem uma única linha central.
+    limites = np.flatnonzero(np.diff(linhas, prepend=False, append=False)).tolist()
+    centros = []
+    for inicio, fim in zip(limites[::2], limites[1::2]):
+        # Uma faixa lateral mais larga pode incluir o fechamento já
+        # identificado com apoio central. Não a reutilize como junta.
+        if not any(inicio <= base < fim for base in bases_ocupadas):
+            centros.append((inicio + fim - 1) // 2)
+    return centros
+
+
+def juntas_painel(centros):
+    elegiveis = [y for y in centros if 8 <= y <= 83]
+    juntas = []
+    for y in elegiveis:
+        if not juntas or y - juntas[-1] >= 7:
+            juntas.append(y)
+    # Os centros vêm em ordem. Avançar só a última junta maximiza
+    # a extensão sem reduzir o espaço entre as juntas escolhidas.
+    if len(juntas) >= 3:
+        juntas[-1] = elegiveis[-1]
+    return juntas
+
+
+def painel(horizontais):
+    apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
+    esquerda, direita = apoio[0] >= 0.75, apoio[2] >= 0.75
+    completas = centros_faixas(esquerda & (apoio[1] >= 0.85) & direita)
+    bases = [y for y in completas if 85 <= y < 97]
+
+    def perto_do_centro(lado):
+        # Exija apoio na mesma linha, a até uma célula do centro de
+        # cada faixa. Só a sobreposição das pontas pode ser acidental.
+        centros = np.zeros_like(lado)
+        centros[centros_faixas(lado, bases)] = True
+        return lado & alargar(centros)
+
+    alinhadas = perto_do_centro(esquerda) & perto_do_centro(direita)
+    juntas_laterais = juntas_painel(centros_faixas(alinhadas))
+    return {
+        "juntas_y": juntas_painel(completas),
+        "juntas_laterais_y": juntas_laterais,
+        "apoio_juntas_laterais": apoio[:, juntas_laterais].T.tolist(),
+        "bases_y": bases,
+        "apoio_maximo": apoio[:, 8:84].max(axis=1).tolist(),
+        "apoio_base": apoio[:, 85:97].max(axis=1).tolist(),
+        "base_continua": bool(bases),
+    }
+
+
+def componentes(mascara, *, diagonais):
+    """Numere regiões conectadas, reservando zero para fora da máscara."""
+    # Cada trecho horizontal começa com um número próprio.
+    inicios = mascara.copy()
+    inicios[:, 1:] &= ~mascara[:, :-1]
+    trechos = np.cumsum(inicios).reshape(mascara.shape) * mascara
+    acima, abaixo = trechos[:-1], trechos[1:]
+    pares = [(acima, abaixo)]
+    if diagonais:
+        pares.extend([(acima[:, 1:], abaixo[:, :-1]), (acima[:, :-1], abaixo[:, 1:])])
+
+    # Basta um contato por sobreposição entre dois trechos de linhas vizinhas.
+    origens, destinos = [], []
+    for a, b in pares:
+        contato = (a != 0) & (b != 0)
+        contato[:, 1:] &= ~contato[:, :-1]
+        origens.append(a[contato])
+        destinos.append(b[contato])
+    origem, destino = np.concatenate(origens), np.concatenate(destinos)
+
+    # Una os grupos pelo menor número até todos os pares concordarem.
+    grupo = np.arange(inicios.sum() + 1)
+    while True:
+        a, b = grupo[origem], grupo[destino]
+        if np.array_equal(a, b):
+            return grupo[trechos]
+        np.minimum.at(grupo, np.maximum(a, b), np.minimum(a, b))
+        grupo = grupo[grupo]  # Encurte os caminhos até o representante.
+
+
+def bordas_externas(bordas):
+    # Quatro vizinhos impedem cruzar uma borda fechada pela diagonal.
+    regioes = componentes(~bordas, diagonais=False)
+    lados = np.zeros(regioes.max() + 1, dtype=int)
+    for lado in (regioes[0], regioes[-1], regioes[:, 0], regioes[:, -1]):
+        lados[np.unique(lado)] += 1
+    lados[0] = 0
+    # Um único lado pode completar o contorno de uma obstrução cortada.
+    # A moldura inclui as próprias bordas que chegam ao limite da grade.
+    exterior = np.pad(lados[regioes] >= 2, 1, constant_values=True)
+    return bordas & (
+        exterior[:-2, 1:-1] | exterior[2:, 1:-1]
+        | exterior[1:-1, :-2] | exterior[1:-1, 2:]
+    )
+
+
+def detalhes_fundo(bordas):
+    # Siga os contornos pelo vão interno inteiro antes de medir o fundo.
+    margem = 3
+    grade = bordas[margem:-margem]
+    contornos = componentes(grade, diagonais=True)
+    expostos = np.zeros(contornos.max() + 1, dtype=bool)
+    expostos[contornos[bordas_externas(grade)]] = True
+
+    tercos = np.array_split(contornos[10 - margem:50 - margem], 3, axis=1)
+    contagem = np.array([np.bincount(p.ravel(), minlength=len(expostos)) for p in tercos])
+    # Cada contorno exposto contribui apenas no terço em que predomina.
+    maiores = contagem == contagem.max(axis=0)
+    unicos = expostos & (maiores.sum(axis=0) == 1)
+    independentes = (contagem * maiores * unicos).sum(axis=1)
+    return {
+        "detalhe_fundo": [float((p != 0).mean()) for p in tercos],
+        "detalhe_independente": [int(n) / p.size for n, p in zip(independentes, tercos)],
+    }
+
+
+# Retas em meia imagem, a partir de x na linha 82. Espelhar a direita permite
+# comparar os dois lados com a mesma família de inclinações.
+_X, _INCLINACAO = np.meshgrid(np.arange(3, 50), np.arange(5, 23) / 20)
+_DENTRO = _X + 26 * _INCLINACAO < 50
+_X, _INCLINACAO = _X[_DENTRO], _INCLINACAO[_DENTRO]
+_Y = np.arange(56, 97)
+_COLUNAS = np.rint(_X[:, None] + (82 - _Y) * _INCLINACAO[:, None]).astype(int)
+_VALIDAS = (_COLUNAS >= 3) & (_COLUNAS < 50)
+_INDICES = np.clip(_COLUNAS, 3, 49) - 3
+_APOIO_MINIMO = 0.8
+_SEPARACAO_MINIMA = 40
+
+
+def obliqua(bordas, direita=False):
+    if direita:
+        bordas = bordas[:, ::-1]
+    # O apoio fora da metade ou do vão vale zero, inclusive na extensão até a base.
+    meia = bordas[:, 3:50]
+    pontos = alargar(alargar(meia.T)).T
+    apoio = pontos[_Y, _INDICES] & _VALIDAS
+    # Em empates de cobertura, preferir a reta com mais pontos exatos.
+    exatos = meia[_Y, _INDICES] & _VALIDAS
+    contagem = apoio[:, :27].sum(axis=1)
+    pontuacao = contagem * 28 + exatos[:, :27].sum(axis=1)
+
+    def reta(i):
+        x = int(_X[i])
+        return {
+            "x82": 99 - x if direita else x,
+            "inclinacao": float(_INCLINACAO[i]) * (1 if direita else -1),
+            "apoio": float(contagem[i] / 27),
+            "apoio_base": float(apoio[i, 29:].mean()),
+        }
+
+    melhor = reta(pontuacao.argmax())
+    if melhor["apoio"] < _APOIO_MINIMO:
+        return melhor, None
+    # Na metade espelhada o menor x também é o mais externo.
+    x = _X[contagem >= 27 * _APOIO_MINIMO].min()
+    externa = reta(np.where(_X == x, pontuacao, -1).argmax())
+    return melhor, externa
+
+
+def obliquas(bordas_esq, bordas_dir):
+    esquerda, externa_esq = obliqua(bordas_esq)
+    direita, externa_dir = obliqua(bordas_dir, direita=True)
+    medidas = {"esquerda": esquerda, "direita": direita, "par_principal_valido": False}
+    if externa_esq is None or externa_dir is None:
+        return medidas
+    # O par mais afastado basta para testar se existe uma combinação válida.
+    if direita["x82"] - esquerda["x82"] >= _SEPARACAO_MINIMA:
+        medidas["par_principal_valido"] = True
+    elif externa_dir["x82"] - externa_esq["x82"] >= _SEPARACAO_MINIMA:
+        medidas["par_alternativo"] = {"esquerda": externa_esq, "direita": externa_dir}
+    return medidas
+
+
+def apoio_com_tolerancia(bordas):
+    # Exigir metade da linha na posição exata antes de aceitar desvios.
+    exato = bordas.mean(axis=1)
+    return np.where(exato >= 0.5, alargar(bordas).mean(axis=1), exato)
+
+
+def contorno(horizontais, verticais, gy):
+    # Em duas bordas igualmente fortes escolher sempre a mais externa.
+    colunas = apoio_com_tolerancia(verticais[28:79].T)
+    x0 = 6 + int(colunas[6:26].argmax())
+    x1 = 94 - int(colunas[94:74:-1].argmax())
+    faixa = horizontais[:, x0:x1 + 1]
+    linhas = apoio_com_tolerancia(faixa)
+    y0 = 5 + int(linhas[5:29].argmax())
+    y1 = 93 - int(linhas[93:79:-1].argmax())
+    # Verificar os quatro encontros, não só o comprimento dos lados isolados.
+    cantos = all(
+        horizontais[y - 1:y + 2, x - 2:x + 3].any() and verticais[y - 2:y + 3, x - 1:x + 2].any()
+        for x in (x0, x1) for y in (y0, y1)
+    )
+    # Uma obstrução pode criar uma única transição no lugar da soleira.
+    # Procurar também a outra borda da faixa, com sentido oposto.
+    sinal = gy[:, x0:x1 + 1]
+    positiva = alargar(faixa & (sinal > 0))
+    negativa = alargar(faixa & (sinal < 0))
+    retorno = max(
+        float(((positiva[y] & negativa[y1]) | (negativa[y] & positiva[y1])).mean())
+        for y in range(80, 97) if 2 <= abs(y - y1) <= 10
+    )
+    return {
+        "x0": x0, "x1": x1, "y0": y0, "y1": y1,
+        "laterais": [float(colunas[x0]), float(colunas[x1])],
+        "travessas": [float(linhas[y0]), float(linhas[y1])],
+        "cantos": cantos, "borda_oposta_soleira": retorno,
+    }

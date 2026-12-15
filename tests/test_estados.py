@@ -1,0 +1,554 @@
+from importlib.util import find_spec
+from itertools import combinations, product
+import unittest
+
+from visao_doca import ErroProcessamento
+from visao_doca.estados import decidir, juntas_distribuidas
+from visao_doca.geometria import Transformacao
+from visao_doca.intervalos import Leitura, resumir
+from visao_doca.video import Faixa
+
+
+FECHADA = Leitura("fechada", None, "Painel")
+LIVRE = Leitura("aberta", False, "Piso")
+VEICULO = Leitura("aberta", True, "Compartimento")
+INCERTA = Leitura("aberta", None, "Sem contexto")
+OCULTA = Leitura("inconclusiva", None, "Oclusão")
+
+
+class TestTempo(unittest.TestCase):
+    def conferir(self, faixa, leituras, esperados):
+        resultado = resumir(faixa, leituras)
+        trechos = resultado["intervalos"]
+        self.assertEqual(
+            [(t["inicio_pts"], t["fim_pts"], t["estado"]) for t in trechos], esperados,
+        )
+        totais = resultado["estado_pts"]
+        self.assertEqual(sum(totais.values()), faixa.duracao)
+        self.assertEqual(set(totais), {
+            "fechada", "aberta_com_veiculo", "aberta_sem_veiculo", "inconclusivo",
+        })
+        self.assertEqual(trechos[0]["limite_inicio"], "arquivo")
+        self.assertEqual(trechos[-1]["limite_fim"], "arquivo")
+        return trechos
+
+    def test_mesmos_instantes_a_dez_e_trinta_quadros_por_segundo(self):
+        for fps in (10, 30):
+            with self.subTest(fps=fps):
+                faixa = Faixa(30000, 3000, list(range(0, 90000, 30000 // fps)), 90000)
+                trechos = self.conferir(faixa, [FECHADA] * fps + [LIVRE] * fps + [VEICULO] * fps, [
+                    (0, 30000, "fechada"), (30000, 60000, "aberta_sem_veiculo"),
+                    (60000, 90000, "aberta_com_veiculo"),
+                ])
+                self.assertEqual(trechos[0]["confirmacao_porta_pts"], 15000)
+                self.assertEqual(trechos[1]["limite_inicio"], "observado")
+                self.assertEqual(trechos[2]["inicio_porta_pts"], 30000)
+                self.assertEqual(trechos[2]["confirmacao_porta_pts"], 45000)
+                self.assertEqual(trechos[2]["confirmacao_veiculo_pts"], 75000)
+
+    def test_abertura_continua_apesar_de_duvida_e_troca_curta_de_veiculo(self):
+        faixa = Faixa(1000, 0, list(range(0, 1500, 100)), 1500)
+        trechos = self.conferir(faixa, [LIVRE] * 3 + [INCERTA] * 4 + [VEICULO] * 6 + [LIVRE] * 2, [
+            (0, 300, "inconclusivo"), (300, 700, "inconclusivo"),
+            (700, 1300, "aberta_com_veiculo"), (1300, 1500, "inconclusivo"),
+        ])
+        for t in trechos:
+            self.assertEqual(t["porta"], "aberta")
+            self.assertEqual(t["confirmacao_porta_pts"], 500)
+        self.assertIsNone(trechos[0]["veiculo"])
+        self.assertIsNone(trechos[-1]["confirmacao_veiculo_pts"])
+        self.assertEqual(trechos[2]["confirmacao_veiculo_pts"], 1200)
+
+    def test_lacuna_nao_empresta_tempo_e_ultimo_quadro_longo(self):
+        faixa = Faixa(1000, 1200, [0, 250, 500, 620, 1300, 1500, 1700, 1800], 2200)
+        trechos = self.conferir(faixa, [FECHADA] * 8, [
+            (0, 620, "fechada"), (620, 1300, "inconclusivo"),
+            (1300, 1800, "inconclusivo"), (1800, 2200, "inconclusivo"),
+        ])
+        self.assertEqual(trechos[0]["limite_fim"], "lacuna")
+        self.assertEqual(trechos[2]["limite_inicio"], "lacuna")
+        self.assertIsNone(trechos[2]["confirmacao_porta_pts"])
+        self.assertIn("lacuna", trechos[-1]["motivo"].lower())
+
+    def test_oclusao_e_corte_antes_de_confirmar(self):
+        faixa = Faixa(1001, 77, [0, 200, 400, 500, 600, 800, 1000, 1100, 1101], 1150)
+        trechos = self.conferir(faixa, [FECHADA] * 4 + [OCULTA] + [FECHADA] * 4, [
+            (0, 600, "inconclusivo"), (600, 800, "inconclusivo"), (800, 1150, "inconclusivo"),
+        ])
+        self.assertTrue(all(t["porta"] == "inconclusiva" for t in trechos))
+        self.conferir(Faixa(1000, 500, [0], 100), [VEICULO], [(0, 100, "inconclusivo")])
+
+    def test_primeiro_pts_apos_limiar_fracionario_e_cadencia_baixa(self):
+        faixa = Faixa(1001, 0, [0, 200, 400, 500, 501], 601)
+        trechos = self.conferir(faixa, [LIVRE] * 5, [(0, 601, "aberta_sem_veiculo")])
+        self.assertEqual(trechos[0]["confirmacao_veiculo_pts"], 501)
+        with self.assertRaisesRegex(ErroProcessamento, "contagem"):
+            resumir(faixa, [FECHADA] * 4)
+        lenta = Faixa(2, 40, [0, 1, 2, 3], 4)
+        self.conferir(lenta, [FECHADA] * 4, [(0, 4, "inconclusivo")])
+
+
+CONTROLES = {
+    "fechada": ("fechada", None),
+    "livre": ("aberta", False),
+    "veiculo": ("aberta", True),
+    "duvida": ("aberta", None),
+    "lateral coberta": ("aberta", None),
+    "soleira coberta": ("aberta", None),
+    "parcial": ("aberta", None),
+    "corredor": ("aberta", None),
+    **{tipo: ("inconclusiva", None) for tipo in (
+        "lisa", "baixo contraste", "saturada", "sem base", "mascara", "centro",
+        "passagem", "reflexo", "moldura", "conflito",
+    )},
+}
+
+
+def analisar(imagem, vao):
+    from visao_doca.sinais_doca import Grade
+
+    t = Transformacao.criar(imagem.size, [0, 0, 1, 1], None)
+    medidas = Grade(vao, t).medir(imagem.resize(t.tamanho).tobytes())
+    return decidir(medidas), medidas
+
+
+@unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
+class TestSinais(unittest.TestCase):
+    def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
+        import numpy as np
+        from visao_doca.sinais_doca import obliquas
+
+        def linha(x, passo=5, n=27):
+            mascara = np.zeros((100, 100), dtype=bool)
+            for y in range(56, 56 + n):
+                coluna = round(x + (82 - y) * passo / 20)
+                if 3 <= coluna < 50:
+                    mascara[y, coluna] = True
+            return mascara
+
+        def referencia(mascara, direita):
+            retas = []
+            for passo, x in product(range(5, 23), range(3, 50)):
+                if 20 * x + 26 * passo >= 1000:
+                    continue
+                inclinacao = passo / 20
+                apoio = exatos = base = 0
+                for y in (*range(56, 83), *range(85, 97)):
+                    coluna = round(x + (82 - y) * inclinacao)
+                    if 3 <= coluna < 50:
+                        perto = any(mascara[y, max(3, coluna - 2):min(50, coluna + 3)])
+                        if y <= 82:
+                            apoio += perto
+                            exatos += int(mascara[y, coluna])
+                        else:
+                            base += perto
+                reta = {
+                    "x82": 99 - x if direita else x,
+                    "inclinacao": inclinacao if direita else -inclinacao,
+                    "apoio": apoio / 27, "apoio_base": base / 12,
+                }
+                retas.append(((apoio, exatos), reta))
+            melhor = max(retas, key=lambda r: r[0])[1]
+            return melhor, [r for (n, _), r in retas if n >= 22]
+
+        vazia = linha(3, n=0)
+        interna = linha(35)
+        duas = interna | linha(16, passo=10, n=22)
+        empate = interna | linha(20, passo=9)
+        # As duas retas têm 26 apoios e 25 pontos exatos. O ponto em 49
+        # não pode desempatar a favor da reta que arredonda para 50.
+        limite = linha(14, n=26) | linha(43)
+        limite[56, 49] = limite[81, 15] = limite[82, 45] = True
+        limite[81, 14] = limite[82, 43] = False
+        ruido = np.random.default_rng(821).random((100, 100)) < 0.07
+        casos = [
+            (vazia, vazia), (vazia, interna), (linha(14, n=21), interna),
+            (linha(14, n=22), interna), (duas, interna), (duas, duas),
+            (empate, interna), (interna, empate), (limite, linha(4, n=41)),
+            (ruido, ruido), (duas | ruido, interna | ruido),
+            (linha(33), linha(33)), (linha(33), linha(32)), (linha(32), linha(32)),
+            (linha(30), linha(30)), (linha(30), linha(29)), (linha(29), linha(29)),
+        ]
+        for i, (esq, direita) in enumerate(casos):
+            with self.subTest(caso=i):
+                sinais = obliquas(esq, direita[:, ::-1])
+                a, esquerdas = referencia(esq, False)
+                b, direitas = referencia(direita, True)
+                self.assertEqual((sinais["esquerda"], sinais["direita"]), (a, b))
+                pares = [(e, d) for e, d in product(esquerdas, direitas) if d["x82"] - e["x82"] >= 40]
+                principal = (a, b) in pares
+                self.assertEqual(sinais["par_principal_valido"], principal)
+                if pares and not principal:
+                    par = sinais["par_alternativo"]
+                    self.assertIn((par["esquerda"], par["direita"]), pares)
+                    self.assertEqual(par["direita"]["x82"] - par["esquerda"]["x82"],
+                                     max(d["x82"] - e["x82"] for e, d in pares))
+                else:
+                    self.assertNotIn("par_alternativo", sinais)
+
+    def test_par_alternativo_so_sustenta_conflito(self):
+        import numpy as np
+        from cenas_docas import RETO, cena
+        from visao_doca.sinais_doca import obliquas
+
+        def medir(x):
+            lado = np.zeros((100, 100), dtype=bool)
+            for y in range(56, 83):
+                lado[y, round(x + (82 - y) / 4)] = True
+            return obliquas(lado, lado[:, ::-1])
+
+        # Com a tolerância, a maior separação elegível passa de 39 para 41.
+        sem_par, alternativa = medir(33), medir(32)
+        self.assertNotIn("par_alternativo", sem_par)
+        self.assertIn("par_alternativo", alternativa)
+        _, fechada = analisar(cena("fechada"), RETO)
+        self.assertEqual(decidir({**fechada, **sem_par}).porta, "fechada")
+        self.assertIn("Conflito", decidir({**fechada, **alternativa}).motivo)
+        laterais = {**fechada["painel"], "juntas_y": []}
+        leitura = decidir({**fechada, **alternativa, "painel": laterais})
+        self.assertIn("juntas laterais", leitura.motivo)
+        sem_base = {**laterais, "bases_y": [], "base_continua": False}
+        leitura = decidir({**fechada, **alternativa, "painel": sem_base})
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertNotIn("Conflito", leitura.motivo)
+        for tipo in ("livre", "duvida", "veiculo"):
+            _, medidas = analisar(cena(tipo), RETO)
+            leitura = decidir({**medidas, **alternativa})
+            self.assertEqual(leitura[:2], ("inconclusiva", None))
+            self.assertNotIn("Conflito", leitura.motivo)
+
+    def test_contornos_ligados_fora_do_fundo_nao_sao_independentes(self):
+        import numpy as np
+        from visao_doca.sinais_doca import detalhes_fundo
+
+        bordas = np.zeros((100, 94), dtype=bool)
+        for x in (10, 40, 70):
+            bordas[12:55, x:x + 2] = True
+        separados = detalhes_fundo(bordas)
+        self.assertEqual(separados["detalhe_fundo"], separados["detalhe_independente"])
+        # Uma ponte acima do piso une as três partes, inclusive pelas diagonais.
+        bordas[55, 12:70] = True
+        unidos = detalhes_fundo(bordas)
+        self.assertEqual(unidos["detalhe_fundo"], separados["detalhe_fundo"])
+        self.assertEqual(unidos["detalhe_independente"], [0, 0, 0])
+
+    def test_contornos_internos_so_contam_quando_expostos_ao_exterior(self):
+        import numpy as np
+        from visao_doca.sinais_doca import detalhes_fundo
+
+        bordas = np.zeros((100, 94), dtype=bool)
+        for x in (10, 40, 70):
+            bordas[12:47, x:x + 2] = True
+        expostos = detalhes_fundo(bordas)["detalhe_independente"]
+        self.assertGreater(min(expostos), 0.04)
+        # A moldura empata entre as laterais e fecha por uma diagonal no alto.
+        bordas[[5, 61], 1:93] = True
+        bordas[5:62, [1, 92]] = True
+        bordas[5, 1] = False
+        internos = detalhes_fundo(bordas)
+        self.assertEqual(internos["detalhe_independente"], [0, 0, 0])
+        bordas[5, 2] = False
+        abertos = detalhes_fundo(bordas)
+        self.assertEqual(abertos["detalhe_fundo"], internos["detalhe_fundo"])
+        self.assertEqual(abertos["detalhe_independente"], expostos)
+        # Se a moldura termina na base do recorte, a abertura inferior
+        # sozinha ainda pode pertencer ao interior de uma obstrução.
+        bordas[61] = False
+        bordas[61:97, [1, 92]] = True
+        dois_lados = detalhes_fundo(bordas)
+        self.assertEqual(dois_lados["detalhe_independente"], dois_lados["detalhe_fundo"])
+        bordas[5, 2] = True
+        self.assertEqual(detalhes_fundo(bordas)["detalhe_independente"], [0, 0, 0])
+
+    def test_placa_com_furos_ou_marcas_preserva_duvida_sobre_veiculo(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        vao = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        placa = cena("duvida", (400, 640), vao)
+        ImageDraw.Draw(placa).rectangle((40, 38, 360, 294), fill=(65,) * 3)
+        leitura, lisa = analisar(placa, vao)
+        self.assertEqual(leitura[:2], ("aberta", None))
+        faixa = Faixa(1000, 0, list(range(0, 700, 100)), 700)
+        for forma in ("elipse", "retângulo"):
+            for tom in (130, 200):
+                with self.subTest(forma=forma, tom=tom):
+                    imagem = placa.copy()
+                    desenho = ImageDraw.Draw(imagem)
+                    marcar = desenho.ellipse if forma == "elipse" else desenho.rectangle
+                    for x in (80, 200, 320):
+                        marcar((x - 24, 90, x + 24, 243), fill=(tom,) * 3)
+                    leitura, medidas = analisar(imagem, vao)
+                    self.assertNotEqual(medidas["detalhe_fundo"], lisa["detalhe_fundo"])
+                    self.assertEqual(leitura[:2], ("aberta", None))
+                    self.assertEqual(medidas["detalhe_independente"], lisa["detalhe_independente"])
+                    resumo = resumir(faixa, [leitura] * 7)
+                    self.assertEqual(resumo["estado_pts"]["inconclusivo"], 700)
+                    self.assertIsNone(resumo["intervalos"][0]["confirmacao_veiculo_pts"])
+
+    def test_ligacao_na_margem_descartada_nao_altera_as_medidas(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        vao = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        imagem = cena("duvida", (400, 640), vao)
+        desenho = ImageDraw.Draw(imagem)
+        for x in (56, 180, 304):
+            desenho.rectangle((x, 0, x + 40, 256), fill=(65,) * 3)
+        _, separadas = analisar(imagem, vao)
+        desenho.rectangle((56, 0, 344, 11), fill=(65,) * 3)
+        self.assertEqual(analisar(imagem, vao)[1], separadas)
+        # A ligação só fica visível quando alcança a área interna do vão.
+        desenho.rectangle((56, 0, 344, 37), fill=(65,) * 3)
+        leitura, unidas = analisar(imagem, vao)
+        self.assertEqual(unidas["detalhe_fundo"], separadas["detalhe_fundo"])
+        self.assertEqual(leitura[:2], ("aberta", None))
+
+    def test_juntas_e_base_precisam_de_sinais_distintos(self):
+        from PIL import Image, ImageDraw
+        from cenas_docas import INCLINADO, RETO
+
+        def painel(vao, juntas, base):
+            imagem = Image.new("RGB", (400, 300), (145,) * 3)
+            a, b, c, d = vao
+
+            def ponto(p, q, y):
+                return tuple(round(dim * (v + (w - v) * y / 100))
+                             for dim, v, w in zip(imagem.size, p, q))
+
+            def faixa(inicio, fim, tom):
+                vertices = [ponto(a, d, inicio), ponto(b, c, inicio),
+                            ponto(b, c, fim), ponto(a, d, fim)]
+                ImageDraw.Draw(imagem).polygon(vertices, fill=(tom,) * 3)
+
+            for y in juntas:
+                faixa(y, y + 2, 58)
+            if base is not None:
+                faixa(base, 100, 88)
+            return analisar(imagem, vao)
+
+        for vao in (RETO, INCLINADO):
+            for base in (None, 83, 84, 85, 86, 91):
+                with self.subTest(vao=vao, base=base):
+                    leitura, medidas = painel(vao, (16, 34), base)
+                    self.assertEqual(leitura.porta, "inconclusiva")
+                    sinais = medidas["painel"]
+                    self.assertLessEqual(len(sinais["juntas_y"]) + sinais["base_continua"], 3)
+            for base in (None, 90, 91, 92):
+                with self.subTest(vao=vao, base_independente=base):
+                    leitura, _ = painel(vao, (16, 34, 61, 82), base)
+                    self.assertEqual(leitura.porta, "fechada" if base else "inconclusiva")
+
+    def test_juntas_proximas_preservam_qualquer_distribuicao_possivel(self):
+        import numpy as np
+        from visao_doca.sinais_doca import painel
+
+        for centros in (
+            (), (11, 27), (11, 27, 48), (11, 27, 41, 48), (11, 27, 42, 48),
+            (21, 36, 53, 59), (11, 18, 25, 32, 38, 41, 44, 48),
+            (7, 25, 49), (8, 14, 45), (8, 15, 44), (8, 15, 45),
+            (10, 38, 45), (10, 39, 45), (11, 38, 45),
+            (44, 51, 83), (45, 52, 83), (30, 49, 84),
+        ):
+            with self.subTest(centros=centros):
+                existe = any(
+                    8 <= a < 45 <= c <= 83 and b - a >= 7 and c - b >= 7 and c - a >= 35
+                    for a, b, c in combinations(centros, 3)
+                )
+                mascara = np.zeros((100, 100), dtype=bool)
+                mascara[91, 3:97] = True
+                for i, y in enumerate(centros):
+                    mascara[y, 3:97] = True
+                    mascara[y, 20:20 + i] = False  # Apoio central distinto por linha.
+                sinais = painel(mascara)
+                self.assertEqual(sinais["bases_y"], [91])
+                for chave in ("juntas_y", "juntas_laterais_y"):
+                    juntas = sinais[chave]
+                    self.assertTrue(all(y in centros and 8 <= y <= 83 for y in juntas))
+                    self.assertTrue(all(b - a >= 7 for a, b in zip(juntas, juntas[1:])))
+                    self.assertEqual(juntas_distribuidas(juntas), existe)
+                self.assertEqual(sinais["apoio_juntas_laterais"], [
+                    [1, mascara[y, 20:80].mean(), 1] for y in sinais["juntas_laterais_y"]
+                ])
+
+    def test_placa_sobre_painel_preserva_conflito_em_outra_projecao(self):
+        import numpy as np
+        from PIL import ImageDraw
+        from cenas_docas import INCLINADO, cena
+
+        inteiro = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        vertices = [(41, 9), (59, 9), (59, 51), (80, 86), (20, 86), (41, 51)]
+        for vao, tamanho in ((inteiro, (400, 640)), (INCLINADO, (840, 490))):
+            a, b, c, d = np.array(vao)
+
+            def ponto(x, y):
+                u, v = x / 100, y / 100
+                posicao = (1 - v) * ((1 - u) * a + u * b) + v * ((1 - u) * d + u * c)
+                return tuple(np.rint(posicao * tamanho).astype(int))
+
+            for tom in (93, 179):
+                with self.subTest(tamanho=tamanho, tom=tom):
+                    for passo in range(-3, 4):
+                        imagem = cena("fechada", tamanho, vao)
+                        placa = [ponto(x + passo / 2, y) for x, y in vertices]
+                        ImageDraw.Draw(imagem).polygon(placa, fill=(tom,) * 3)
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertIn("Conflito", leitura.motivo)
+                        sinais = medidas["painel"]
+                        self.assertLess(len(sinais["juntas_y"]), 3)
+                        self.assertGreaterEqual(len(sinais["juntas_laterais_y"]), 3)
+                        self.assertTrue(sinais["base_continua"])
+
+    def test_conflito_lateral_exige_alinhamento_distribuicao_e_base_propria(self):
+        import numpy as np
+        from cenas_docas import RETO, cena
+        from visao_doca.sinais_doca import alargar, painel
+
+        # Isole as horizontais, mantendo as medições reais de cada abertura.
+        juntas = [13, 32, 63]
+
+        def linhas(esquerda, direita, base=True):
+            mascara = np.zeros((100, 100), dtype=bool)
+            mascara[esquerda, 3:20] = True
+            mascara[direita, 80:97] = True
+            if base:
+                mascara[91, 3:97] = True
+            return mascara
+
+        # A mesma faixa atravessa o limite. Só o extremo inferior tem apoio central.
+        sobreposta = linhas([13, 32], [13, 32], base=False)
+        sobreposta[81:87, 3:20] = sobreposta[81:87, 80:97] = True
+        sobreposta[86, 20:80] = True
+        controles = [
+            linhas([], []), linhas([32], [32]), linhas(juntas, [18, 37, 68]),
+            linhas(juntas, juntas, base=False), linhas([9, 21, 40], [9, 21, 40]),
+            linhas([32, 45, 60], [32, 45, 60]), sobreposta,
+        ]
+        sinais = painel(alargar(linhas(juntas, juntas)))
+        self.assertEqual(sinais["juntas_y"], [])
+        self.assertEqual(sinais["juntas_laterais_y"], juntas)
+        self.assertEqual(sinais["apoio_juntas_laterais"], [[1, 0, 1]] * 3)
+        self.assertEqual(sinais["bases_y"], [91])
+        deslocadas = painel(alargar(linhas(juntas, [15, 34, 65])))
+        self.assertEqual(deslocadas["juntas_laterais_y"], [14, 33, 64])
+        for tipo in ("duvida", "livre", "veiculo"):
+            original, medidas = analisar(cena(tipo), RETO)
+            self.assertEqual(original[:2], CONTROLES[tipo])
+            for i, controle in enumerate(controles):
+                with self.subTest(tipo=tipo, controle=i):
+                    self.assertEqual(decidir({**medidas, "painel": painel(alargar(controle))}), original)
+            conflito = decidir({**medidas, "painel": sinais})
+            self.assertEqual(conflito[:2], ("inconclusiva", None))
+            self.assertIn("Conflito", conflito.motivo)
+        _, sem_profundidade = analisar(cena("fechada"), RETO)
+        leitura = decidir({**sem_profundidade, "painel": sinais})
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+
+    def test_base_e_pontas_de_faixas_desalinhadas_nao_bloqueiam_abertura(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        vao = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        for tipo in ("duvida", "livre", "veiculo"):
+            with self.subTest(tipo=tipo):
+                imagem = cena(tipo, (496, 352), vao, brilho=17)
+                desenho = ImageDraw.Draw(imagem)
+                desenho.rectangle((0, 334, 495, 351), fill=(81,) * 3)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertTrue(medidas["painel"]["base_continua"])
+                self.assertEqual(leitura[:2], CONTROLES[tipo])
+                # A tolerância faz as pontas coincidirem, mas os centros
+                # permanecem separados por cinco células.
+                for y in (13, 32, 55, 73):
+                    for x, inicio in ((0, y), (397, y + 5)):
+                        desenho.rectangle((x, round(inicio * 3.52), x + 99, round((inicio + 2) * 3.52)),
+                                          fill=(51,) * 3)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertEqual(leitura.porta, "aberta")
+                self.assertFalse(medidas["painel"]["juntas_laterais_y"])
+
+    def test_objeto_isolado_sobre_fundo_liso_nao_comprova_patio_livre(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, cena
+
+        faixa = Faixa(1000, 0, list(range(0, 700, 100)), 700)
+        for forma in ("oval", "caixa", "silhueta com braços afastados", "silhueta deslocada"):
+            with self.subTest(forma=forma):
+                imagem = cena("duvida")
+                desenho = ImageDraw.Draw(imagem)
+                cor = (64,) * 3
+                if forma == "oval":
+                    desenho.ellipse((84, 65, 312, 137), fill=cor)
+                elif forma == "caixa":
+                    desenho.rectangle((84, 65, 312, 137), fill=cor)
+                else:
+                    x, largura = (20, 30) if forma == "silhueta deslocada" else (0, 20)
+                    desenho.ellipse((171 + x, 40, 219 + x, 83), fill=cor)
+                    desenho.rectangle((156 + x, 81, 235 + x, 154), fill=cor)
+                    desenho.line([(91 + x, 145), (122 + x, 96), (164 + x, 87)], fill=cor, width=largura)
+                    desenho.line([(302 + x, 145), (270 + x, 96), (228 + x, 87)], fill=cor, width=largura)
+                leitura, _ = analisar(imagem, RETO)
+                resumo = resumir(faixa, [leitura] * 7)
+                self.assertEqual(leitura[:2], ("aberta", None))
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 700)
+                self.assertEqual(resumo["intervalos"][0]["confirmacao_porta_pts"], 500)
+
+    def test_estados_e_contraexemplos(self):
+        from cenas_docas import INCLINADO, RETO, cena
+
+        for tipo, esperado in CONTROLES.items():
+            for vao, tamanho, brilho in ((RETO, (400, 300), 0), (INCLINADO, (840, 490), 23)):
+                with self.subTest(tipo=tipo, tamanho=tamanho):
+                    leitura, _ = analisar(cena(tipo, tamanho, vao, brilho), vao)
+                    self.assertEqual((leitura.porta, leitura.veiculo), esperado, leitura.motivo)
+
+    def test_fora_do_vao_e_detalhe_insuficiente(self):
+        from cenas_docas import INCLINADO, RETO, cena
+
+        for tipo in ("fechada", "veiculo", "livre"):
+            original = analisar(cena(tipo, vao=INCLINADO), INCLINADO)
+            self.assertEqual(analisar(cena(tipo, vao=INCLINADO, fundo=235), INCLINADO), original)
+            leitura, _ = analisar(cena(tipo, (48, 48)), RETO)
+            self.assertEqual(leitura.porta, "inconclusiva")
+
+    def test_brilho_sem_saturar_e_conflito_de_veiculo(self):
+        from cenas_docas import RETO, cena
+
+        for tipo in ("fechada", "veiculo", "livre", "duvida"):
+            for brilho in (-25, 0, 25):
+                with self.subTest(tipo=tipo, brilho=brilho):
+                    leitura, _ = analisar(cena(tipo, brilho=brilho), RETO)
+                    self.assertEqual(leitura[:2], CONTROLES[tipo])
+
+        # Isole o efeito de dois sinais de veículo incompatíveis na decisão.
+        _, medidas = analisar(cena("veiculo"), RETO)
+        for lado in ("esquerda", "direita"):
+            medidas[lado]["apoio_base"] = 1
+        leitura = decidir(medidas)
+        self.assertEqual(leitura[:2], ("aberta", None))
+        self.assertIn("Conflito", leitura.motivo)
+
+    def test_area_util_arredondada_nao_estoura_a_grade(self):
+        from visao_doca.sinais_doca import Grade
+
+        t = Transformacao.criar((64, 64), [0, 0, 0.99, 0.99], None)
+        grade = Grade([[0, 0], [0.99, 0], [0.99, 0.99], [0, 0.99]], t)
+        self.assertEqual(decidir(grade.medir(bytes(640 * 640 * 3))).porta, "inconclusiva")
+
+    def test_ruido_sem_estrutura_nao_da_profundidade_ou_painel(self):
+        import numpy as np
+        from cenas_docas import RETO
+        from visao_doca.sinais_doca import Grade
+
+        grade = Grade(RETO, Transformacao.criar((640, 480), [0, 0, 1, 1], None))
+        gerador = np.random.default_rng(821)
+        for forma in ((480, 640), (1, 640), (480, 1)):
+            with self.subTest(forma=forma):
+                ruido = gerador.integers(88, 208, forma, dtype=np.uint8)
+                rgb = np.broadcast_to(ruido[:, :, None], (480, 640, 3))
+                for inicio in (0, 250):
+                    quadro = rgb.copy()
+                    quadro[:inicio] = 130
+                    medidas = grade.medir(quadro.tobytes())
+                    self.assertEqual(decidir(medidas).porta, "inconclusiva")
