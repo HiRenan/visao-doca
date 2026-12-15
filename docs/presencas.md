@@ -15,6 +15,10 @@ python -S -m visao_doca.presencas ENTRADA.jsonl --saida NOVO.jsonl
 
 O comando retorna 0 após publicar o diagnóstico, 1 em falha de leitura, validação ou escrita e 2 em erro de uso. Confere o formato `observacoes-1`, a calibração, a transformação, os parâmetros, a ordem e os períodos dos PTS, as caixas, os escores, as zonas, a contagem e o SHA-256 do corpo. Recusa arquivos incompletos, linhas adicionais e sobrescrita. A conferência é interna ao JSONL. Sem a gravação, não é possível autenticar o conteúdo ou verificar se faltou um quadro da fonte.
 
+O leitor compara cada par de caixas do mesmo PTS com o limite de sobreposição do detector. A razão entre a área de interseção e a de união (IoU) pode alcançar o limite. Se o ultrapassar mesmo considerando o arredondamento das bordas na conversão de coordenadas, o arquivo é recusado por inteiro. A ordem das caixas é livre. Com `--iou 1`, o produtor permite até caixas iguais.
+
+O produto dos escores e a comparação com `--confianca` usam a precisão `float32` do detector. **Evite um mínimo tão pequeno que vire zero nessa precisão.** Por exemplo, com `--confianca 1e-50`, o produtor pode gravar caixas de escore zero. O consumidor exige escores positivos e recusa esse arquivo. Nesse caso, gere novas observações com um mínimo que permaneça positivo nessa precisão, como o padrão 0,3.
+
 Guarde a entrada e o diagnóstico fora do Git. Contêm identificadores locais, hashes, posições e tempos que permitem localizar trechos da gravação.
 
 ### Reproduzir as duas visitas em PowerShell
@@ -54,7 +58,9 @@ O ensaio mede a presença independentemente da porta, inclusive quando fechada. 
 
 ## Tempos e lacunas
 
-Os PTS já são relativos ao primeiro quadro. Divida por `video.escala_pts` para obter segundos e some `video.primeiro_pts` ao PTS relativo para recuperar o PTS original. A medição usa passos inteiros e frações para os cortes. Quando `fim_s` coincide com a duração padrão gravada por `observar`, vale o inteiro `duracao_pts`. Um recorte explícito entre dois passos conserva os segundos e deixa `fim_pts` nulo.
+Os PTS já são relativos ao primeiro quadro. Divida por `video.escala_pts` para obter segundos e some `video.primeiro_pts` ao PTS relativo para recuperar o PTS original. A medição usa passos inteiros e frações para os cortes. Quando `fim_s` coincide com a duração padrão gravada por `observar`, vale o inteiro `duracao_pts`. Um recorte explícito entre dois passos com duração representável conserva os segundos e deixa `fim_pts` nulo.
+
+Se o fim explícito e o último PTS coincidirem nos segundos publicados, a linha da amostra conserva o PTS e as detecções para conferência. Nesse caso, `tempo_s` e `fim_s` iguais indicam um ponto sem duração. Ele pode encerrar um movimento ou registrar uma saída, sem somar presença após o ponto. Também se omite a lacuna inicial quando os dois limites coincidem em segundos. Na escala 30 000, o PTS 4004 e o corte em 0,13346666666666668 s coincidem. Já o corte em 0,133467 s preserva o terço de microssegundo após esse PTS.
 
 - Cada posição sustenta uma estimativa em `[PTS atual, próximo PTS)`. Na última amostra, vale o fim solicitado ou o do arquivo. A primeira posição nunca é antecipada. Se houver uma parte do recorte anterior à primeira amostra, ela aparece em `sem_amostra_inicial`.
 - Em trechos contínuos, uma transição física entre amostras só aparece na próxima leitura. A incerteza pode chegar a um passo efetivo por transição. Uma passagem inteira entre duas leituras pode desaparecer. A frequência solicitada serve para limitar o passo tolerado. A duração vem das diferenças de PTS.
@@ -90,10 +96,10 @@ Medianas de três execuções no Windows com Python 3.13.5 e `-S`, incluindo val
 
 | Amostragem | Duração | Tempo decorrido | CPU do Python | Saída |
 | --- | ---: | ---: | ---: | ---: |
-| 2 Hz | 1 800 s | 0,364 s | 0,375 s | 5 227 459 bytes |
-| 10 Hz | 360 s | 0,318 s | 0,313 s | 2 280 825 bytes |
+| 2 Hz | 1 800 s | 0,459 s | 0,438 s | 5 227 459 bytes |
+| 10 Hz | 360 s | 0,385 s | 0,391 s | 2 280 825 bytes |
 
-A resolução do relógio de CPU limita a comparação de tempos curtos. O arquivo cresce com as amostras e os blocos de movimento. A memória cresce com as posições dos rastros. Mais pessoas simultâneas exigem mais comparações por amostra.
+A resolução do relógio de CPU limita a comparação de tempos curtos. O arquivo cresce com as amostras e os blocos de movimento. A memória cresce com as posições dos rastros. Com limite de IoU abaixo de 1 e `n` caixas por amostra, a validação verifica até `n × (n − 1) / 2` pares.
 
 ### Conferência futura em câmera
 

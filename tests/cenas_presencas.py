@@ -36,12 +36,12 @@ def pessoa(x, y=350, altura=200):
 
 
 def registros(entrada: Path, serie, duracao, *, escala=1000, hz=10, inicio=0, fim=None,
-              docas=None, recorte=None):
+              docas=None, recorte=None, confianca=0.3, iou=0.45):
     vista = {"area_util": [0, 0, 1, 1], "docas": docas or {"A": DOCA}}
     faixa = Faixa(escala, 1201, [], duracao, (1000, 500))
     t = Transformacao.criar(faixa.quadro, vista["area_util"], recorte)
     opcoes = SimpleNamespace(camera="ensaio", hz=hz, inicio=inicio, fim=fim, recorte=recorte,
-                             confianca=0.3, iou=0.45)
+                             confianca=confianca, iou=iou)
     with patch("visao_doca.observacao.versoes", return_value=VERSOES):
         yield {"metadados": metadados(entrada, opcoes, faixa, vista, t)}
     for pts, pessoas in serie:

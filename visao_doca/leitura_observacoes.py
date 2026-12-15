@@ -3,14 +3,23 @@
 from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
+from itertools import combinations
 import json
-from math import isclose, isfinite
+from math import isfinite, ulp
 import re
+from struct import Struct
 
 from . import ErroProcessamento
 from .geometria import Transformacao, calibracao, coordenadas, dentro, retangulo, zonas
 from .observacao import SHA256, rodape
 from .processamento import sem_repeticoes
+
+
+REAL32 = Struct("f")
+
+
+def float32(valor):
+    return REAL32.unpack(REAL32.pack(valor))[0]
 
 
 @dataclass(frozen=True)
@@ -107,11 +116,38 @@ def conferir_pessoa(p, area, docas, minimo):
            and p["posicao"] == [(a + c) / 2, d] and p["altura"] == d - b,
            "a caixa e a posição da pessoa")
     exigir(p["zonas"] == zonas(docas, p["posicao"]), "as zonas da pessoa")
-    # O produto e a comparação no detector usam float32.
-    escore = p["escore"]
-    exigir(all(numero(p[k]) and 0 < p[k] <= 1 for k in ("escore", "objeto", "classe_pessoa"))
-           and isclose(escore, p["objeto"] * p["classe_pessoa"], rel_tol=1e-6)
-           and (escore >= minimo or isclose(escore, minimo, rel_tol=1e-6)), "o escore da pessoa")
+    exigir(all(numero(p[k]) and 0 < p[k] <= 1 for k in ("escore", "objeto", "classe_pessoa")),
+           "os escores da pessoa")
+    # O detector multiplica os dois sinais em float32 e converte o mínimo para a mesma precisão.
+    escore = float32(p["escore"])
+    exigir(escore > 0 and escore == float32(p["objeto"] * p["classe_pessoa"])
+           and escore >= float32(minimo), "o escore da pessoa")
+
+
+def conferir_sobreposicoes(pessoas, limite):
+    # O recorte e a mudança de escala nos dois eixos preservam a IoU.
+    # Nenhum par mantido pelo detector pode exceder o limite, em qualquer ordem.
+    if limite == 1:
+        return
+    for a, b in combinations((p["caixa"] for p in pessoas), 2):
+        exigir(a != b, "a duplicata de caixas (IoU igual a 1)")
+        dx = min(a[2], b[2]) - max(a[0], b[0])
+        dy = min(a[3], b[3]) - max(a[1], b[1])
+        if dx <= 0 or dy <= 0:
+            continue
+        la, ha = a[2] - a[0], a[3] - a[1]
+        lb, hb = b[2] - b[0], b[3] - b[1]
+        intersecao = dx * dy
+        if intersecao <= limite * (la * ha + lb * hb - intersecao):
+            continue
+
+        # Transformacao.original faz quatro operações por borda. Admita até
+        # quatro unidades da última posição por borda, duas bordas por eixo.
+        ex = 8 * ulp(max(a[2], b[2]))
+        ey = 8 * ulp(max(a[3], b[3]))
+        minima = max(0, dx - ex) * max(0, dy - ey)
+        maxima = (la + ex) * (ha + ey) + (lb + ex) * (hb + ey) - minima
+        exigir(minima <= limite * maxima, "a sobreposição das caixas (IoU)")
 
 
 class Observacoes:
@@ -129,6 +165,7 @@ class Observacoes:
 
     def amostras(self):
         a = self.amostragem
+        detector = self.meta["detector"]
         anterior = -1
         total = 0
         for registro in self.arquivo:
@@ -148,8 +185,8 @@ class Observacoes:
             exigir(periodo > anterior, "a ordem e os períodos dos PTS")
             anterior = periodo
             for p in item["pessoas"]:
-                conferir_pessoa(p, self.area, self.meta["calibracao"]["docas"],
-                                self.meta["detector"]["confianca"])
+                conferir_pessoa(p, self.area, self.meta["calibracao"]["docas"], detector["confianca"])
+            conferir_sobreposicoes(item["pessoas"], detector["iou"])
             self.resumo.update(registro)
             total += 1
             yield pts, item["pessoas"]

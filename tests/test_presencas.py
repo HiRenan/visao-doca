@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+from math import inf, nextafter
 from pathlib import Path
 import tempfile
 import unittest
@@ -235,6 +236,44 @@ class TestPresencas(unittest.TestCase):
         self.assertEqual((visita["inicio_pts"], visita["fim_pts"]), (100, None))
         self.assertEqual((visita["limite_inicio"], visita["limite_fim"]), ("recorte", "recorte"))
         self.assertEqual(self.resumos["A", "mesa"]["ocupacao_s"], 0.2555)
+
+    def test_corte_indistinguivel_do_pts_preserva_so_a_amostra(self):
+        serie = [(4004, [pessoa(710)])]
+        self.medir(serie, 6006, escala=30000, hz=30, inicio=0.13, fim=4004 / 30000)
+        self.assertEqual([q["pts"] for q in self.amostras], [4004])
+        self.assertEqual(self.visitas, [])
+        for resumo in self.resumos.values():
+            self.assertEqual((resumo["visitas"], resumo["intervalos"]), (0, []))
+            self.assertEqual((resumo["ocupacao_s"], resumo["soma_individual_s"]), (0, 0))
+            self.assertEqual(resumo["por_rastro_s"], {})
+
+    def test_corte_curto_representavel_e_inicio_sem_lacuna_na_precisao_publicada(self):
+        for fim in (0.133467, nextafter(4004 / 30000, inf)):
+            with self.subTest(fim=fim):
+                self.medir([(4004, [pessoa(710)])], 6006, escala=30000, hz=30, inicio=0.13, fim=fim)
+                visita, = self.zona("mesa")
+                self.assertEqual((visita["inicio_s"], visita["fim_s"]), (4004 / 30000, fim))
+                self.assertGreater(visita["duracao_s"], 0)
+                self.assertEqual(self.resumos["A", "mesa"]["ocupacao_s"], visita["duracao_s"])
+                if fim == 0.133467:
+                    self.assertEqual(visita["duracao_s"], 1 / 3000000)
+        self.medir([(5005, [pessoa(710)])], 6006, escala=30000, hz=30, inicio=5005 / 30000)
+        self.assertNotIn("sem_amostra_inicial", self.amostras[0])
+        self.assertEqual(self.zona("mesa")[0]["fim_pts"], 6006)
+
+    def test_corte_no_ultimo_ponto_conserva_tempo_anterior_e_saida_observada(self):
+        for x, limite in ((650, "recorte"), (580, "observado")):
+            with self.subTest(x=x):
+                serie = [(3003, [pessoa(610)]), (4004, [pessoa(x)])]
+                self.medir(serie, 6006, escala=30000, hz=30, inicio=0.1, fim=4004 / 30000)
+                visita, = self.zona("mesa")
+                self.assertEqual(visita["limite_fim"], limite)
+                self.assertEqual(visita["fim_s"], 4004 / 30000)
+                self.assertEqual(visita["duracao_s"], 1001 / 30000)
+                if x == 650:
+                    self.assertEqual([m["nivel"] for m in visita["movimento"]], ["deslocamento"])
+                self.assertEqual(self.resumos["A", "mesa"]["ocupacao_s"], 1001 / 30000)
+                self.assertAlmostEqual(self.rastros[0]["deslocamento_px"], abs(x - 610))
 
     def test_caixa_no_limite_do_recorte_interrompe_a_visita(self):
         corte = dict(pessoa(820), cortada=True)

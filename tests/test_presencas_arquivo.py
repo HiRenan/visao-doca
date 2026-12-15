@@ -100,6 +100,50 @@ class TestArquivoPresencas(unittest.TestCase):
         self.entrada.write_bytes(original.replace(b'"camera": "ensaio"', b'"camera": "outra"'))
         self.assertIn("SHA-256", self.recusar())
 
+    def test_recusa_duplicata_e_sobreposicao_impossivel_apos_supressao(self):
+        for x, iou in ((736, 0.45), (741, 0.45), (756, 0.5 - 1e-12)):
+            with self.subTest(x=x, iou=iou):
+                self.saida.unlink(missing_ok=True)
+                serie = [(0, [pessoa(736)]), (500, [pessoa(736), pessoa(x)]), (1000, [pessoa(736)])]
+                sintetizar(self.entrada, serie, 1500, hz=2, iou=iou)
+                self.assertIn("IoU", self.recusar())
+
+    def test_aceita_igualdade_de_iou_inclusive_apos_recorte_e_ordem_invertida(self):
+        for x, distancia, iou in ((736, 20, 0.5), (736, 5, 0.9), (736, 0, 1), (710, 20, 0.5)):
+            with self.subTest(x=x, distancia=distancia, iou=iou):
+                caixas = [pessoa(x), pessoa(x + distancia)]
+                sintetizar(self.entrada, [(0, caixas), (100, caixas[::-1])], 200,
+                           recorte=[0.6, 0.2, 0.87, 0.91], iou=iou)
+                dados = self.sem_extras()
+                self.assertEqual([len(d["pessoas"]) for d in dados if "pts" in d], [2, 2])
+                self.saida.unlink()
+
+    def test_escore_e_minimo_na_precisao_do_detector(self):
+        p = dict(pessoa(700), objeto=0.9999995231628418, classe_pessoa=0.5, escore=0.4999997615814209)
+        for minimo in (0.499999765, 0.4999997764825821):
+            sintetizar(self.entrada, [(0, [p])], 100, confianca=minimo)
+            self.assertEqual(len(self.sem_extras()[1]["pessoas"]), 1)
+            self.saida.unlink()
+        for minimo, escore in ((0.5, p["escore"]), (0.49999977648258215, p["escore"]),
+                               (0.49, 0.4999997913837433)):
+            with self.subTest(minimo=minimo, escore=escore):
+                self.saida.unlink(missing_ok=True)
+                sintetizar(self.entrada, [(0, [dict(p, escore=escore)])], 100, confianca=minimo)
+                self.assertIn("escore", self.recusar())
+
+    def test_iou_no_limiar_apos_transformacao_inversa_do_recorte(self):
+        recorte = [0.6, 0.2, 0.87, 0.91]
+        t = Transformacao.criar((1000, 500), [0, 0, 1, 1], recorte)
+        caixas = []
+        # No detector as duas larguras são 3 px e a interseção mede 2 px.
+        # No quadro original a IoU calculada diretamente passa um pouco de 0,5.
+        for x in (120, 121):
+            a, b = t.original((x, 150))
+            c, d = t.original((x + 3, 300))
+            caixas.append(dict(pessoa(700), caixa=[a, b, c, d], posicao=[(a + c) / 2, d], altura=d - b))
+        sintetizar(self.entrada, [(0, caixas)], 100, recorte=recorte, iou=0.5)
+        self.assertEqual(len(self.sem_extras()[1]["pessoas"]), 2)
+
     def test_rodape_recalculado_nao_esconde_incompatibilidades(self):
         sintetizar(self.entrada, [(0, [pessoa(730)]), (100, [])], 200)
         cabecalho, amostra, final, _ = map(json.loads, self.entrada.read_bytes().splitlines())
@@ -182,3 +226,32 @@ class TestArquivoPresencas(unittest.TestCase):
         dados = self.sem_extras()
         self.assertEqual([d["pts"] for d in dados if "pts" in d], [0, 500, 600, 1200])
         self.assertEqual([d["pts"] for d in dados if d.get("cobertura") == "lacuna"], [0, 600])
+
+    @unittest.skipUnless(
+        os.getenv("VISAO_DOCA_YOLOX") and shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "Requer FFmpeg, FFprobe e VISAO_DOCA_YOLOX para o produtor",
+    )
+    def test_mp4_com_corte_no_ultimo_pts_em_segundos(self):
+        origem = self.raiz / "sintetico.mp4"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=384x216:rate=30000/1001:duration=0.30", "-vf", "setpts=PTS+30",
+            "-c:v", "libx264", "-bf", "0", "-threads", "1", "-video_track_timescale", "30000",
+            "-movie_timescale", "30000", str(origem),
+        ], check=True, timeout=15)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(executar_cli([
+                "observar", str(origem), "--camera", "cam-1", "--config", str(EXEMPLO),
+                "--modelo", os.environ["VISAO_DOCA_YOLOX"], "--saida", str(self.entrada), "--hz", "30",
+                "--inicio", "0.13", "--fim", "0.13346666666666668", "--confianca", "0.0001",
+                "--recorte", "0.2", "0.15", "0.8", "0.85",
+            ]), 0)
+        origem.unlink()
+        dados = self.sem_extras()
+        amostra, = [d for d in dados if "pts" in d]
+        self.assertEqual(amostra["pts"], 4004)
+        self.assertTrue(any(p["zonas"] and not p["cortada"] for p in amostra["pessoas"]))
+        self.assertEqual([d["visita"]["zona"] for d in dados if "visita" in d], [])
+        for d in dados:
+            if "resumo" in d:
+                self.assertEqual(d["resumo"]["ocupacao_s"], 0)

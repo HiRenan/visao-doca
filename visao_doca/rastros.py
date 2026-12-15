@@ -36,6 +36,11 @@ def ate_px(valor, limite):
     return valor <= limite or isclose(valor, limite, rel_tol=1e-12)
 
 
+def tem_duracao(inicio, fim, escala):
+    # Compare na precisão dos segundos publicados, sem um tempo mínimo artificial.
+    return float(inicio / escala) < float(fim / escala)
+
+
 def intervalo(inicio, fim, escala):
     # Um recorte decimal pode terminar entre PTS. Não o arredonde para um quadro.
     return {
@@ -137,6 +142,9 @@ def movimento(pontos, escala):
         while j + 1 < len(pontos) and pontos[j].pts - base.pts < bloco:
             j += 1
             maximo = max(maximo, dist(base.xy, pontos[j].xy))
+        if not tem_duracao(base.pts, pontos[j].pts, escala):
+            i = j
+            continue
         if ate_px(maximo, POUCO * base.altura):
             nivel = "pouco"
         elif ate_px(DESLOCAMENTO * base.altura, maximo):
@@ -150,6 +158,8 @@ def movimento(pontos, escala):
         }
         i = j
     ultimo = pontos[-1]
+    if not tem_duracao(ultimo.pts, ultimo.fim, escala):
+        return
     yield {
         **intervalo(ultimo.pts, ultimo.fim, escala), "nivel": "inconclusivo",
         "sinais": ["Falta outra posição na mesma visita para medir o último passo."],
@@ -181,7 +191,12 @@ def visitas(pontos, chave, a, primeiro):
             saida = "arquivo" if fim == a.duracao else "recorte"
         elif j < len(pontos) and pontos[j].pts == fim and chave not in pontos[j].zonas:
             saida = "observado"
-        yield atual.pts, fim, entrada, saida, pontos[i:j]
+        # Um corte decimal pode incluir o último PTS e coincidir com ele em
+        # segundos. O ponto ainda encerra o movimento anterior, sem somar a cauda.
+        if not tem_duracao(pontos[j - 1].pts, fim, a.escala):
+            fim = pontos[j - 1].pts
+        if tem_duracao(atual.pts, fim, a.escala):
+            yield atual.pts, fim, entrada, saida, pontos[i:j]
         i = j
 
 
@@ -216,7 +231,7 @@ def medir(observacoes):
     for amostra in acompanhar(observacoes, rastros):
         if primeiro is None:
             primeiro = amostra["pts"]
-            if primeiro > a.inicio:
+            if tem_duracao(a.inicio, primeiro, a.escala):
                 amostra["sem_amostra_inicial"] = {
                     "inicio_s": float(a.inicio / a.escala), "fim_s": primeiro / a.escala,
                 }
