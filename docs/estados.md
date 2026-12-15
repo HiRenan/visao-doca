@@ -90,7 +90,7 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 | Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
 | Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
 | Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, com a primeira antes de 45, a última em 45 ou depois e extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
-| Abertura | Duas arestas que convergem para o fundo, entre as linhas 56 e 82, com inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% e separação de pelo menos 40 na linha 82. Evidência simultânea de painel pode deixar a porta inconclusiva. |
+| Abertura | As duas arestas de maior apoio, uma de cada lado, convergem para o fundo entre as linhas 56 e 82. Exige-se inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% por lado e separação de pelo menos 40 na linha 82. Outro par que atenda aos mesmos limites pode indicar conflito com o painel. |
 | Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
 | Piso livre | Apoio ≥ 75% na extensão das duas arestas até a base e ≥ 4% de detalhe independente em cada terço do fundo. Duas laterais, ou uma lateral com travessa, impedem concluir ausência de veículo. |
 
@@ -99,6 +99,17 @@ Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela 
 Nas juntas completas e nas laterais, o ensaio percorre os centros de 8 a 83 de cima para baixo. Mantém o primeiro e escolhe cada próximo a pelo menos sete linhas do anterior. Se encontrar três ou mais, usa o maior centro elegível como última junta. Assim preserva o espaçamento e cobre a maior extensão possível. Se existir uma trinca válida entre os centros medidos, a distribuição será reconhecida. Essa garantia só vale depois de separar as faixas. Marcas que se fundem na imagem podem formar um único centro.
 
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Como conferir a profundidade
+
+Em `medidas`, `esquerda` e `direita` registram a reta de maior apoio de cada lado. Em empate, vence a que tem mais pontos na posição exata dentro da própria metade do vão. Cada registro traz a posição horizontal `x82`, a inclinação, a fração de linhas com apoio de 56 a 82 (`apoio`) e de 85 a 96 (`apoio_base`).
+
+- `par_principal_valido=true` indica que as duas retas têm pelo menos 22 apoios em 27 e estão separadas por pelo menos 40 células na linha 82. Só esse par permite prosseguir para a leitura de abertura e veículo, após descartar conflitos com o painel.
+- Se essas retas estiverem próximas demais, o ensaio verifica a reta mais à esquerda e a mais à direita entre as que atingem o apoio mínimo. Esse par tem a maior separação possível. Quando alcança 40 células, `par_alternativo` registra as duas retas com seus próprios apoios. **A alternativa só sustenta uma decisão de conflito.** Sem evidência de painel, a porta continua inconclusiva.
+
+Rode `python -m unittest discover -s tests -p "test_ensaio_estados.py" -k arestas_internas -v`. No pátio com barras horizontais, um trapézio interno aparece de 1 a 1,7 s. Em 1,3 s, as retas principais têm 27 apoios cada, mas ficam nas colunas 31 e 68, a 37 células de distância. O par alternativo em 21 e 78 tem 24 apoios por lado. As juntas completas em 10, 24 e 46 entram em conflito com a profundidade. Os 27 quadros formam um intervalo inconclusivo de 2,7 s, sem confirmação de porta ou veículo.
+
+A tolerância de duas células pode dar apoio a outras retas mesmo sem uma segunda borda desenhada. Em dois controles de 9,6 s com trapézios de larguras diferentes, a abstenção eliminou 2,4 s de falso fechamento no pátio com barras e retirou 2,4 s de fechamento correto no painel fechado.
 
 ### Quando uma obstrução simula abertura
 
@@ -134,8 +145,8 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 | Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
 | --- | --- | ---: | ---: | ---: |
-| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,66 s | 0,44 s | 126 441 bytes |
-| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,70 s | 0,58 s | 167 617 bytes |
-| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,48 s | 0,25 s | 57 023 bytes |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,72 s | 0,52 s | 129 033 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,71 s | 0,50 s | 170 905 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,51 s | 0,30 s | 58 103 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

@@ -39,10 +39,8 @@ def decidir(medidas: dict) -> Leitura:
 
     painel = medidas["painel"]
     continuo = juntas_distribuidas(painel["juntas_y"])
-    esq, direita = medidas["esquerda"], medidas["direita"]
-    profundidade = (
-        min(esq["apoio"], direita["apoio"]) >= 0.8 and direita["x82"] - esq["x82"] >= 40
-    )
+    principal = medidas["par_principal_valido"]
+    profundidade = principal or "par_alternativo" in medidas
     if continuo and profundidade:
         return Leitura("inconclusiva", None, "Conflito entre juntas do painel e profundidade.")
     if continuo:
@@ -54,9 +52,12 @@ def decidir(medidas: dict) -> Leitura:
     if painel["base_continua"] and juntas_distribuidas(painel["juntas_laterais_y"]):
         return Leitura("inconclusiva", None,
                        "Conflito entre arestas convergentes e juntas laterais com fechamento na base.")
+    if not principal:
+        return Leitura("inconclusiva", None, "Arestas principais próximas demais para sustentar abertura.")
     if extremos:
         return Leitura("aberta", None, "Arestas convergentes, mas a base está escura ou saturada.")
 
+    esq, direita = medidas["esquerda"], medidas["direita"]
     quadro = medidas["contorno"]
     laterais = sum(v >= 0.8 for v in quadro["laterais"])
     travessas = sum(v >= 0.8 for v in quadro["travessas"])

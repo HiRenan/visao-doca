@@ -109,6 +109,48 @@ class TestEvidencia(unittest.TestCase):
         self.assertTrue(all(q["candidato"]["porta"] == "inconclusiva" for q in quadros))
         self.assertTrue(all(t["confirmacao_porta_pts"] is None for t in resumo["intervalos"]))
 
+    def test_arestas_internas_preservam_conflito_entre_painel_e_profundidade(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        piso = cena("livre", (400, 640), self.VAO)
+        desenho = ImageDraw.Draw(piso)
+        desenho.rectangle((0, 326, 399, 639), fill=(130,) * 3)
+        desenho.polygon([(152, 326), (248, 326), (336, 640), (64, 640)], fill=(191,) * 3)
+        for y in (10, 24, 40, 46):
+            desenho.rectangle((0, round(y * 6.4), 399, round((y + 1) * 6.4) - 1), fill=(48,) * 3)
+        desenho.rectangle((0, 614, 399, 639), fill=(81,) * 3)
+        interno = piso.copy()
+        ImageDraw.Draw(interno).polygon(
+            [(192, 326), (208, 326), (276, 538), (124, 538)], fill=(71,) * 3,
+        )
+
+        quadros, resumo = self.medir([piso] * 10 + [interno] * 7 + [piso] * 10)
+        motivo = "Conflito entre juntas do painel e profundidade."
+        for i, quadro in enumerate(quadros):
+            self.assertEqual(quadro["candidato"], {
+                "porta": "inconclusiva", "veiculo": None, "motivo": motivo,
+            })
+            m = quadro["medidas"]
+            self.assertEqual(m["painel"]["juntas_y"], [10, 24, 46])
+            self.assertEqual(m["painel"]["bases_y"], [95])
+            if 10 <= i < 17:
+                self.assertLess(m["direita"]["x82"] - m["esquerda"]["x82"], 40)
+                par = m["par_alternativo"]
+                self.assertGreaterEqual(par["direita"]["x82"] - par["esquerda"]["x82"], 40)
+                for lado in ("esquerda", "direita"):
+                    self.assertGreaterEqual(par[lado]["apoio"], 0.8)
+            else:
+                self.assertNotIn("par_alternativo", m)
+        self.assertEqual(resumo["estado_pts"]["fechada"], 0)
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], 81000)
+        trecho, = resumo["intervalos"]
+        self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (0, 81000))
+        self.assertEqual((trecho["porta"], trecho["estado"]), ("inconclusiva", "inconclusivo"))
+        self.assertEqual(trecho["motivo"], motivo)
+        for campo in ("inicio_porta_pts", "confirmacao_porta_pts", "veiculo", "confirmacao_veiculo_pts"):
+            self.assertIsNone(trecho[campo])
+
     def test_passagem_sobre_painel_interrompe_fechamento_sem_confirmar_abertura(self):
         from PIL import ImageDraw
         from cenas_docas import cena

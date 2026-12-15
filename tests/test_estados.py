@@ -1,5 +1,5 @@
 from importlib.util import find_spec
-from itertools import combinations
+from itertools import combinations, product
 import unittest
 
 from visao_doca import ErroProcessamento
@@ -114,6 +114,109 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
+        import numpy as np
+        from visao_doca.sinais_doca import obliquas
+
+        def linha(x, passo=5, n=27):
+            mascara = np.zeros((100, 100), dtype=bool)
+            for y in range(56, 56 + n):
+                coluna = round(x + (82 - y) * passo / 20)
+                if 3 <= coluna < 50:
+                    mascara[y, coluna] = True
+            return mascara
+
+        def referencia(mascara, direita):
+            retas = []
+            for passo, x in product(range(5, 23), range(3, 50)):
+                if 20 * x + 26 * passo >= 1000:
+                    continue
+                inclinacao = passo / 20
+                apoio = exatos = base = 0
+                for y in (*range(56, 83), *range(85, 97)):
+                    coluna = round(x + (82 - y) * inclinacao)
+                    if 3 <= coluna < 50:
+                        perto = any(mascara[y, max(3, coluna - 2):min(50, coluna + 3)])
+                        if y <= 82:
+                            apoio += perto
+                            exatos += int(mascara[y, coluna])
+                        else:
+                            base += perto
+                reta = {
+                    "x82": 99 - x if direita else x,
+                    "inclinacao": inclinacao if direita else -inclinacao,
+                    "apoio": apoio / 27, "apoio_base": base / 12,
+                }
+                retas.append(((apoio, exatos), reta))
+            melhor = max(retas, key=lambda r: r[0])[1]
+            return melhor, [r for (n, _), r in retas if n >= 22]
+
+        vazia = linha(3, n=0)
+        interna = linha(35)
+        duas = interna | linha(16, passo=10, n=22)
+        empate = interna | linha(20, passo=9)
+        # As duas retas têm 26 apoios e 25 pontos exatos. O ponto em 49
+        # não pode desempatar a favor da reta que arredonda para 50.
+        limite = linha(14, n=26) | linha(43)
+        limite[56, 49] = limite[81, 15] = limite[82, 45] = True
+        limite[81, 14] = limite[82, 43] = False
+        ruido = np.random.default_rng(821).random((100, 100)) < 0.07
+        casos = [
+            (vazia, vazia), (vazia, interna), (linha(14, n=21), interna),
+            (linha(14, n=22), interna), (duas, interna), (duas, duas),
+            (empate, interna), (interna, empate), (limite, linha(4, n=41)),
+            (ruido, ruido), (duas | ruido, interna | ruido),
+            (linha(33), linha(33)), (linha(33), linha(32)), (linha(32), linha(32)),
+            (linha(30), linha(30)), (linha(30), linha(29)), (linha(29), linha(29)),
+        ]
+        for i, (esq, direita) in enumerate(casos):
+            with self.subTest(caso=i):
+                sinais = obliquas(esq, direita[:, ::-1])
+                a, esquerdas = referencia(esq, False)
+                b, direitas = referencia(direita, True)
+                self.assertEqual((sinais["esquerda"], sinais["direita"]), (a, b))
+                pares = [(e, d) for e, d in product(esquerdas, direitas) if d["x82"] - e["x82"] >= 40]
+                principal = (a, b) in pares
+                self.assertEqual(sinais["par_principal_valido"], principal)
+                if pares and not principal:
+                    par = sinais["par_alternativo"]
+                    self.assertIn((par["esquerda"], par["direita"]), pares)
+                    self.assertEqual(par["direita"]["x82"] - par["esquerda"]["x82"],
+                                     max(d["x82"] - e["x82"] for e, d in pares))
+                else:
+                    self.assertNotIn("par_alternativo", sinais)
+
+    def test_par_alternativo_so_sustenta_conflito(self):
+        import numpy as np
+        from cenas_docas import RETO, cena
+        from visao_doca.sinais_doca import obliquas
+
+        def medir(x):
+            lado = np.zeros((100, 100), dtype=bool)
+            for y in range(56, 83):
+                lado[y, round(x + (82 - y) / 4)] = True
+            return obliquas(lado, lado[:, ::-1])
+
+        # Com a tolerância, a maior separação elegível passa de 39 para 41.
+        sem_par, alternativa = medir(33), medir(32)
+        self.assertNotIn("par_alternativo", sem_par)
+        self.assertIn("par_alternativo", alternativa)
+        _, fechada = analisar(cena("fechada"), RETO)
+        self.assertEqual(decidir({**fechada, **sem_par}).porta, "fechada")
+        self.assertIn("Conflito", decidir({**fechada, **alternativa}).motivo)
+        laterais = {**fechada["painel"], "juntas_y": []}
+        leitura = decidir({**fechada, **alternativa, "painel": laterais})
+        self.assertIn("juntas laterais", leitura.motivo)
+        sem_base = {**laterais, "bases_y": [], "base_continua": False}
+        leitura = decidir({**fechada, **alternativa, "painel": sem_base})
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertNotIn("Conflito", leitura.motivo)
+        for tipo in ("livre", "duvida", "veiculo"):
+            _, medidas = analisar(cena(tipo), RETO)
+            leitura = decidir({**medidas, **alternativa})
+            self.assertEqual(leitura[:2], ("inconclusiva", None))
+            self.assertNotIn("Conflito", leitura.motivo)
+
     def test_contornos_ligados_fora_do_fundo_nao_sao_independentes(self):
         import numpy as np
         from visao_doca.sinais_doca import detalhes_fundo

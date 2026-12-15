@@ -50,8 +50,7 @@ class Grade:
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
             "painel": painel(alargar(horizontais)),
-            "esquerda": obliqua(inclinadas & (gx * gy > 0)),
-            "direita": obliqua(inclinadas & (gx * gy < 0), direita=True),
+            **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
             "contorno": contorno(horizontais, verticais, gy),
             **detalhes_fundo(bordas[:, 3:97]),
         })
@@ -207,26 +206,54 @@ _DENTRO = _X + 26 * _INCLINACAO < 50
 _X, _INCLINACAO = _X[_DENTRO], _INCLINACAO[_DENTRO]
 _Y = np.arange(56, 97)
 _COLUNAS = np.rint(_X[:, None] + (82 - _Y) * _INCLINACAO[:, None]).astype(int)
+_VALIDAS = (_COLUNAS >= 3) & (_COLUNAS < 50)
+_INDICES = np.clip(_COLUNAS, 3, 49) - 3
+_APOIO_MINIMO = 0.8
+_SEPARACAO_MINIMA = 40
 
 
 def obliqua(bordas, direita=False):
     if direita:
         bordas = bordas[:, ::-1]
     # O apoio fora da metade ou do vão vale zero, inclusive na extensão até a base.
-    meia = bordas[:, :50]
+    meia = bordas[:, 3:50]
     pontos = alargar(alargar(meia.T)).T
-    colunas = np.clip(_COLUNAS, 0, 49)
-    apoio = pontos[_Y, colunas] & (_COLUNAS >= 3) & (_COLUNAS < 50)
+    apoio = pontos[_Y, _INDICES] & _VALIDAS
     # Em empates de cobertura, preferir a reta com mais pontos exatos.
-    exatos = meia[_Y, colunas]
-    melhor = int((apoio[:, :27].sum(axis=1) * 28 + exatos[:, :27].sum(axis=1)).argmax())
-    x = int(_X[melhor])
-    return {
-        "x82": 99 - x if direita else x,
-        "inclinacao": float(_INCLINACAO[melhor]) * (1 if direita else -1),
-        "apoio": float(apoio[melhor, :27].mean()),
-        "apoio_base": float(apoio[melhor, 29:].mean()),
-    }
+    exatos = meia[_Y, _INDICES] & _VALIDAS
+    contagem = apoio[:, :27].sum(axis=1)
+    pontuacao = contagem * 28 + exatos[:, :27].sum(axis=1)
+
+    def reta(i):
+        x = int(_X[i])
+        return {
+            "x82": 99 - x if direita else x,
+            "inclinacao": float(_INCLINACAO[i]) * (1 if direita else -1),
+            "apoio": float(contagem[i] / 27),
+            "apoio_base": float(apoio[i, 29:].mean()),
+        }
+
+    melhor = reta(pontuacao.argmax())
+    if melhor["apoio"] < _APOIO_MINIMO:
+        return melhor, None
+    # Na metade espelhada o menor x também é o mais externo.
+    x = _X[contagem >= 27 * _APOIO_MINIMO].min()
+    externa = reta(np.where(_X == x, pontuacao, -1).argmax())
+    return melhor, externa
+
+
+def obliquas(bordas_esq, bordas_dir):
+    esquerda, externa_esq = obliqua(bordas_esq)
+    direita, externa_dir = obliqua(bordas_dir, direita=True)
+    medidas = {"esquerda": esquerda, "direita": direita, "par_principal_valido": False}
+    if externa_esq is None or externa_dir is None:
+        return medidas
+    # O par mais afastado basta para testar se existe uma combinação válida.
+    if direita["x82"] - esquerda["x82"] >= _SEPARACAO_MINIMA:
+        medidas["par_principal_valido"] = True
+    elif externa_dir["x82"] - externa_esq["x82"] >= _SEPARACAO_MINIMA:
+        medidas["par_alternativo"] = {"esquerda": externa_esq, "direita": externa_dir}
+    return medidas
 
 
 def apoio_com_tolerancia(bordas):
