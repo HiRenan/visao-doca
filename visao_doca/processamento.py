@@ -17,14 +17,27 @@ def caminho_local(valor: str) -> Path:
     return Path(valor).absolute()
 
 
-def ler_docas(config: Path, camera: str) -> list[str]:
+def sem_repeticoes(pares: list[tuple]) -> dict:
+    objeto = dict(pares)
+    if len(objeto) != len(pares):
+        raise ErroProcessamento(
+            "Há uma chave repetida no JSON. Confira os identificadores de câmera e os demais campos."
+        )
+    return objeto
+
+
+def ler_config(config: Path) -> dict:
     try:
-        dados = json.loads(config.read_text(encoding="utf-8-sig"))
+        dados = json.loads(config.read_text(encoding="utf-8-sig"), object_pairs_hook=sem_repeticoes)
     except (OSError, ValueError, RecursionError):
         raise ErroProcessamento("Confira o arquivo de configuração JSON em UTF-8.") from None
 
     if not isinstance(dados, dict) or not isinstance(dados.get("cameras"), dict):
         raise ErroProcessamento("A configuração deve conter o objeto cameras.")
+    return dados
+
+
+def docas_da_camera(dados: dict, camera: str) -> list[str]:
     if not camera.strip() or camera not in dados["cameras"]:
         raise ErroProcessamento("Câmera ausente da configuração. Confira --camera e --config.")
     docas = dados["cameras"][camera]
@@ -36,6 +49,10 @@ def ler_docas(config: Path, camera: str) -> list[str]:
     ):
         raise ErroProcessamento("Informe uma lista de docas com identificadores únicos e não vazios.")
     return docas
+
+
+def ler_docas(config: Path, camera: str) -> list[str]:
+    return docas_da_camera(ler_config(config), camera)
 
 
 def doca_sem_analise(identificador: str, duracao: float) -> dict:

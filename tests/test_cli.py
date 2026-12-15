@@ -98,6 +98,17 @@ class TestProtecaoDosArquivos(unittest.TestCase):
                 self.conferir_erro(trecho)
                 self.assertFalse(self.destino.exists())
 
+    def test_chave_de_camera_repetida_falha_antes_de_ler_o_video(self):
+        for texto in (
+            '{"cameras":{"c1":["d1"],"c1":["d2"]}}',
+            r'{"cameras":{"c1":["d1"],"\u00631":["d2"]}}',
+            '{"cameras":{"c1":["d1"],"outra":["d2"],"outra":["d3"]}}',
+        ):
+            with self.subTest(texto=texto):
+                self.config.write_text(texto, encoding="utf-8")
+                self.conferir_erro("chave repetida", PATH=str(self.raiz))
+                self.assertFalse(self.destino.exists())
+
     def test_sem_ferramentas_nao_publica_nada(self):
         self.conferir_erro("ffprobe ausente no PATH", PATH=str(self.raiz))
         self.assertEqual(set(self.raiz.iterdir()), {self.entrada, self.config})

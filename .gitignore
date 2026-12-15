@@ -19,6 +19,7 @@ anotacoes/
 saidas/
 outputs/
 *.log
+*.[jJ][sS][oO][nN][lL]
 
 # Vídeos, áudios e imagens, inclusive extensões em maiúsculas
 *.[mM][pP]4

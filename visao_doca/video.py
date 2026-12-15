@@ -18,6 +18,7 @@ class Faixa:
     inicio: int
     pts: list[int]
     duracao: int
+    quadro: tuple[int, int] = (0, 0)
 
 
 def executar(nome: str, argumentos: list[str], falha: str) -> bytes:
@@ -70,14 +71,14 @@ def tempos(faixa: dict, pacotes: list[dict]) -> Faixa:
         fim = ultimo + duracao_final
     if fim <= ultimo:
         raise ValueError
-    return Faixa(base.denominator, inicio, pts, fim)
+    return Faixa(base.denominator, inicio, pts, fim, (faixa.get("width", 0), faixa.get("height", 0)))
 
 
 def inspecionar(arquivo: Path) -> Faixa:
     # Ler os índices e pacotes evita uma segunda decodificação de todo o vídeo.
     saida = executar("ffprobe", [
         "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "V:0",
-        "-show_entries", "stream=codec_name,time_base,start_pts,duration_ts,nb_frames,has_b_frames"
+        "-show_entries", "stream=codec_name,width,height,time_base,start_pts,duration_ts,nb_frames,has_b_frames"
         ":packet=pts,duration,flags",
         "-of", "json=compact=1", str(arquivo),
     ], "Falha ao ler o MP4. Confira o formato e a integridade do arquivo.")
