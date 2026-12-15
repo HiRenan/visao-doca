@@ -75,10 +75,11 @@ class TestEvidencia(unittest.TestCase):
         self.assertEqual(meta["metadados"]["duracao_pts"], duracao)
         self.assertEqual([q["pts"] for q in quadros], list(range(0, duracao, 3000)))
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
-        return [q["docas"]["d1"]["candidato"] for q in quadros], resumo
+        return [q["docas"]["d1"] for q in quadros], resumo
 
     def conferir_abertura_sem_contexto(self, imagens):
-        candidatos, resumo = self.medir(imagens)
+        quadros, resumo = self.medir(imagens)
+        candidatos = [q["candidato"] for q in quadros]
         duracao = len(imagens) * 3000
         self.assertEqual(resumo["estado_pts"]["aberta_sem_veiculo"], 0)
         self.assertEqual(resumo["estado_pts"]["inconclusivo"], duracao)
@@ -102,11 +103,73 @@ class TestEvidencia(unittest.TestCase):
             for y, tom in ((13, 55), (31, 180), (altura, 85)):
                 ImageDraw.Draw(imagem).rectangle((0, 4 * y, 639, 399), fill=(tom,) * 3)
             imagens.extend([imagem] * 10)
-        candidatos, resumo = self.medir(imagens)
+        quadros, resumo = self.medir(imagens)
         self.assertEqual(resumo["estado_pts"]["fechada"], 0)
         self.assertEqual(resumo["estado_pts"]["inconclusivo"], 120000)
-        self.assertTrue(all(q["porta"] == "inconclusiva" for q in candidatos))
+        self.assertTrue(all(q["candidato"]["porta"] == "inconclusiva" for q in quadros))
         self.assertTrue(all(t["confirmacao_porta_pts"] is None for t in resumo["intervalos"]))
+
+    def test_passagem_sobre_painel_interrompe_fechamento_sem_confirmar_abertura(self):
+        from PIL import ImageDraw
+        from cenas_docas import cena
+
+        painel = cena("fechada", (400, 640), self.VAO)
+
+        def passagem(dx, tom):
+            imagem = painel.copy()
+            desenho = ImageDraw.Draw(imagem)
+            cor = (tom,) * 3
+
+            def ponto(x, y):
+                return round((x + dx) * 4), round(y * 6.4)
+
+            desenho.ellipse([ponto(43, 6), ponto(57, 21)], fill=cor)
+            desenho.rectangle([ponto(46, 15), ponto(54, 25)], fill=cor)
+            tronco = [(32, 25), (44, 20), (56, 20), (68, 25),
+                      (62, 41), (60, 53), (40, 53), (38, 41)]
+            desenho.polygon([ponto(x, y) for x, y in tronco], fill=cor)
+            braco = [(35, 24), (42, 30), (34, 51), (27, 53)]
+            perna = [(40, 51), (50, 51), (50, 56), (30, 86), (20, 86)]
+            for lado in (-1, 1):
+                for forma in (braco, perna):
+                    desenho.polygon([ponto(50 + lado * (x - 50), y) for x, y in forma], fill=cor)
+            for x in (16, 70):
+                desenho.rectangle([ponto(x, 85), ponto(x + 14, 88)], fill=cor)
+            return imagem
+
+        figuras = [passagem(dx, 93) for dx in range(-3, 4)]
+        claras = [passagem(dx, 175) for dx in range(-3, 4)]
+        for nome, bloco in (("original", figuras), ("curta", figuras[2:4]),
+                            ("longa", figuras * 4), ("clara", claras)):
+            with self.subTest(cena=nome):
+                quadros, resumo = self.medir([painel] * 10 + bloco + [painel] * 10)
+                candidatos = [q["candidato"] for q in quadros]
+                volta = 30000 + len(bloco) * 3000
+                self.assertEqual(resumo["estado_pts"]["fechada"], 60000)
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], volta - 30000)
+                self.assertEqual([q["porta"] for q in candidatos],
+                                 ["fechada"] * 10 + ["inconclusiva"] * len(bloco) + ["fechada"] * 10)
+                self.assertTrue(all(q["veiculo"] is None for q in candidatos))
+                antes, durante, depois = resumo["intervalos"]
+                for trecho, inicio, fim, porta, estado, inicio_porta, confirmacao in (
+                    (antes, 0, 30000, "fechada", "fechada", 0, 15000),
+                    (durante, 30000, volta, "inconclusiva", "inconclusivo", None, None),
+                    (depois, volta, volta + 30000, "fechada", "fechada", volta, volta + 15000),
+                ):
+                    self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (inicio, fim))
+                    self.assertEqual((trecho["porta"], trecho["estado"]), (porta, estado))
+                    self.assertEqual(trecho["inicio_porta_pts"], inicio_porta)
+                    self.assertEqual(trecho["confirmacao_porta_pts"], confirmacao)
+                    self.assertIsNone(trecho["veiculo"])
+                    self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+                self.assertIn("Conflito", durante["motivo"])
+                for quadro in quadros[10:-10]:
+                    self.assertEqual(quadro["candidato"]["motivo"], durante["motivo"])
+                    sinais = quadro["medidas"]["painel"]
+                    self.assertEqual(sinais["juntas_laterais_y"], [11, 23, 35, 48, 61, 74])
+                    self.assertEqual(sinais["bases_y"], [91])
+                    self.assertEqual(len(sinais["apoio_juntas_laterais"]), 6)
+                    self.assertLess(len(sinais["juntas_y"]), 3)
 
     def test_silhueta_e_transicao_isolada_preservam_abertura_sem_confirmar_veiculo(self):
         from PIL import ImageDraw

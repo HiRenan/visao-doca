@@ -82,22 +82,50 @@ def alargar(mascara):
     return ampliada
 
 
-def painel(horizontais):
-    apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
-    continuo = (apoio[0] >= 0.75) & (apoio[1] >= 0.85) & (apoio[2] >= 0.75)
-    # O gradiente e a tolerância podem espalhar uma transição pelos dois
-    # recortes. Atribua a cada faixa contínua uma única linha central.
-    limites = np.flatnonzero(np.diff(continuo, prepend=False, append=False))
-    centros = ((limites[::2] + limites[1::2] - 1) // 2).tolist()
+def centros_faixas(linhas, bases_ocupadas=()):
+    # O gradiente e a tolerância podem espalhar a mesma transição por
+    # várias linhas. Cada faixa contínua tem uma única linha central.
+    limites = np.flatnonzero(np.diff(linhas, prepend=False, append=False)).tolist()
+    centros = []
+    for inicio, fim in zip(limites[::2], limites[1::2]):
+        # Uma faixa lateral mais larga pode incluir o fechamento já
+        # identificado com apoio central. Não a reutilize como junta.
+        if not any(inicio <= base < fim for base in bases_ocupadas):
+            centros.append((inicio + fim - 1) // 2)
+    return centros
+
+
+def juntas_painel(centros):
     juntas = []
     for y in centros:
         if 8 <= y <= 83 and (not juntas or y - juntas[-1] >= 7):
             juntas.append(y)
+    return juntas
+
+
+def painel(horizontais):
+    apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
+    esquerda, direita = apoio[0] >= 0.75, apoio[2] >= 0.75
+    completas = centros_faixas(esquerda & (apoio[1] >= 0.85) & direita)
+    bases = [y for y in completas if 85 <= y < 97]
+
+    def perto_do_centro(lado):
+        # Exija apoio na mesma linha, a até uma célula do centro de
+        # cada faixa. Só a sobreposição das pontas pode ser acidental.
+        centros = np.zeros_like(lado)
+        centros[centros_faixas(lado, bases)] = True
+        return lado & alargar(centros)
+
+    alinhadas = perto_do_centro(esquerda) & perto_do_centro(direita)
+    juntas_laterais = juntas_painel(centros_faixas(alinhadas))
     return {
-        "juntas_y": juntas,
+        "juntas_y": juntas_painel(completas),
+        "juntas_laterais_y": juntas_laterais,
+        "apoio_juntas_laterais": apoio[:, juntas_laterais].T.tolist(),
+        "bases_y": bases,
         "apoio_maximo": apoio[:, 8:84].max(axis=1).tolist(),
         "apoio_base": apoio[:, 85:97].max(axis=1).tolist(),
-        "base_continua": any(85 <= y < 97 for y in centros),
+        "base_continua": bool(bases),
     }
 
 

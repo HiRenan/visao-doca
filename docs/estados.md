@@ -89,14 +89,28 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 | --- | --- |
 | Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
 | Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
-| Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, distribuídas nas duas metades com extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
-| Abertura | Duas arestas de piso que convergem para o fundo, entre as linhas 56 e 82, com inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% e separação de pelo menos 40 na linha 82. Juntas de painel simultâneas tornam a porta inconclusiva. |
+| Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, com a primeira antes de 45, a última em 45 ou depois e extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
+| Abertura | Duas arestas que convergem para o fundo, entre as linhas 56 e 82, com inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% e separação de pelo menos 40 na linha 82. Evidência simultânea de painel pode deixar a porta inconclusiva. |
 | Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
 | Piso livre | Apoio ≥ 75% na extensão das duas arestas até a base e ≥ 4% de detalhe independente em cada terço do fundo. Duas laterais, ou uma lateral com travessa, impedem concluir ausência de veículo. |
 
 Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela linha central, arredondada para baixo. Um centro na linha 84 fica fora das duas regiões. O apoio bruto na base pode ser alto mesmo sem uma faixa própria de fechamento. Uma pequena mudança de projeção perto desse limite pode deixar um painel completo inconclusivo.
 
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Quando uma obstrução simula abertura
+
+Uma obstrução pode esconder o centro do painel e produzir as duas arestas convergentes. Se houver juntas completas distribuídas em altura, essas arestas já indicam conflito. Se o centro perder apoio, o ensaio verifica a mesma distribuição nas duas laterais e exige também uma faixa distinta de fechamento na base, com apoio central. Essa combinação deixa a porta **inconclusiva**. Para confirmar fechamento, continua sendo necessário observar as juntas também no centro.
+
+Confira estes campos de `medidas.painel` no mesmo quadro do candidato.
+
+- `juntas_y` e `bases_y` dão as posições das faixas com apoio nas três regiões. Uma faixa lateral que contém uma dessas posições de base fica fora da contagem de juntas laterais.
+- `juntas_laterais_y` registra as linhas com apoio de pelo menos 75% dos dois lados, a até uma célula do centro de cada faixa lateral. Isso evita combinar máximos de alturas diferentes ou apenas as pontas de faixas desalinhadas.
+- `apoio_juntas_laterais` traz, na mesma ordem, as frações de apoio à esquerda, no centro e à direita. No controle de passagem sobre o painel, em 1,3 s, a junta na linha 35 teve 100%, 38,3% e 100%. As seis juntas laterais continuaram alinhadas e a base permaneceu na linha 91.
+
+Para reproduzir esse controle, rode `python -m unittest discover -s tests -p "test_ensaio_estados.py" -k passagem_sobre_painel -v`. Na sequência de 27 quadros, a porta está fechada de 0 a 1 s e de 1,7 a 2,7 s, com confirmações em 0,5 e 2,2 s. Nos sete quadros cobertos, `candidato.porta` e a `porta` do intervalo ficam inconclusivas por conflito. O início do trecho é 1 s. O início da evidência de porta e as duas confirmações ficam nulos. Confira esses campos e o motivo, pois os mesmos 21 000 passos em `inconclusivo` também seriam possíveis com abertura confirmada e veículo incerto.
+
+Uma linha na base, uma junta isolada ou faixas desalinhadas não bastam para esse conflito. Há dois limites visuais. Com a base oculta, uma obstrução ainda pode simular abertura. Em um vão realmente aberto, marcas alinhadas nas duas paredes e uma linha contínua na base podem levar à abstenção.
 
 ### Quando o fundo fornece evidência de pátio livre
 
@@ -114,8 +128,8 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 | Exemplo | Resolução e volume | Tempo decorrido | CPU do Python | JSONL |
 | --- | --- | ---: | ---: | ---: |
-| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,65 s | 0,45 s | 119 267 bytes |
-| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,74 s | 0,55 s | 158 341 bytes |
-| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,50 s | 0,33 s | 54 539 bytes |
+| Duas docas, 4,9 s | 640 × 240, 43 quadros | 0,59 s | 0,42 s | 126 441 bytes |
+| Reserva, 9 s | 960 × 540, 108 quadros, uma doca | 0,73 s | 0,48 s | 167 617 bytes |
+| Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,49 s | 0,27 s | 57 023 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.

@@ -20,6 +20,10 @@ FFmpeg e FFprobe. Grava medições e intervalos em um arquivo local novo.
 Sem alertas. Os estados são estimativas heurísticas experimentais."""
 
 
+def juntas_distribuidas(juntas):
+    return len(juntas) >= 3 and juntas[0] < 45 <= juntas[-1] and juntas[-1] - juntas[0] >= 35
+
+
 def decidir(medidas: dict) -> Leitura:
     if medidas["menor_borda_px"] < 48:
         return Leitura("inconclusiva", None, "Vão com menos de 48 px em uma borda.")
@@ -34,8 +38,7 @@ def decidir(medidas: dict) -> Leitura:
         return Leitura("inconclusiva", None, "Excesso de luz ou sombra no painel.")
 
     painel = medidas["painel"]
-    juntas = painel["juntas_y"]
-    continuo = len(juntas) >= 3 and juntas[0] < 45 <= juntas[-1] and juntas[-1] - juntas[0] >= 35
+    continuo = juntas_distribuidas(painel["juntas_y"])
     esq, direita = medidas["esquerda"], medidas["direita"]
     profundidade = (
         min(esq["apoio"], direita["apoio"]) >= 0.8 and direita["x82"] - esq["x82"] >= 40
@@ -48,6 +51,9 @@ def decidir(medidas: dict) -> Leitura:
         return Leitura("fechada", None, "Juntas contínuas nos dois lados e no centro até a base.")
     if not profundidade:
         return Leitura("inconclusiva", None, "Faltam evidências de painel ou profundidade.")
+    if painel["base_continua"] and juntas_distribuidas(painel["juntas_laterais_y"]):
+        return Leitura("inconclusiva", None,
+                       "Conflito entre arestas convergentes e juntas laterais com fechamento na base.")
     if extremos:
         return Leitura("aberta", None, "Arestas convergentes, mas a base está escura ou saturada.")
 
