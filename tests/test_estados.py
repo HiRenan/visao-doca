@@ -114,6 +114,34 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_marcas_proximas_nao_compartilham_contraste_ou_espessura(self):
+        from cenas_docas import INCLINADO, RETO, marcas_proximas
+
+        for vao, polaridade in product((RETO, INCLINADO), (-1, 1)):
+            for tipo, marca, luz, par, afastadas in marcas_proximas(vao, polaridade):
+                for caso, imagem in (("marca", marca), ("luz", luz), ("afastadas", afastadas), ("par", par)):
+                    with self.subTest(vao=vao, polaridade=polaridade, tipo=tipo, caso=caso):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertIn("sem fechamento", leitura.motivo)
+                        painel = medidas["painel"]
+                        self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+                        self.assertFalse(painel["bases_y"])
+                        self.assertFalse(painel["base_continua"])
+
+    def test_marcas_proximas_preservam_uma_borda_suavizada(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao, sinal in product((RETO, INCLINADO), (-1, 1)):
+            with self.subTest(vao=vao, sinal=sinal):
+                _, imagem = par_com_faixa("sem base", vao)
+                # Uma transição de 26 níveis distribuída por dois passos.
+                pintar_faixa(imagem, vao, 0, 91, 100, 92, 100 + sinal * 14)
+                pintar_faixa(imagem, vao, 0, 92, 100, 100, 100 + sinal * 26)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertEqual(leitura[:2], ("fechada", None))
+                self.assertTrue(medidas["painel"]["base_continua"])
+
     def test_apoio_da_base_exige_contraste_e_espessura_na_mesma_faixa(self):
         from cenas_docas import INCLINADO, RETO, apoios_parciais, par_com_faixa, pintar_faixa
 

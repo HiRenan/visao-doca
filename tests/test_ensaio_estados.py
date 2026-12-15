@@ -101,6 +101,17 @@ class TestEvidencia(unittest.TestCase):
             self.assertIsNone(quadro["candidato"]["veiculo"])
             self.assertFalse(quadro["medidas"]["painel"]["bases_y"])
 
+    def test_marcas_proximas_nao_confirmam_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, marcas_proximas
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                imagens = []
+                for _, marca, luz, par, afastadas in marcas_proximas(vao):
+                    imagens.extend([marca] * 10 + [par] * 10 + [marca] * 10)
+                    imagens.extend([luz] * 10 + [afastadas] * 10)
+                self.conferir_inconclusivo(*self.medir(imagens, vao))
+
     def test_apoio_da_base_parcial_nao_confirma_fechamento(self):
         from cenas_docas import INCLINADO, RETO, apoios_parciais
 

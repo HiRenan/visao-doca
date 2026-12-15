@@ -139,6 +139,33 @@ def limiar_base(luz):
     return np.where(tolerancia, _CONTRASTE_MINIMO - 1, _CONTRASTE_MINIMO)
 
 
+def bordas_base(luz, gy, pares):
+    """Confira a transição comum aos dois gradientes que apoiam a base."""
+    # Para as bordas em 84–95, inclua o vizinho de cada extremo.
+    gradientes = gy[83:97]
+    passo = np.diff(luz[83:97], axis=0)
+    modulo = np.abs(passo)
+    comuns = pares[83:96] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
+    limiar = limiar_base(luz)
+
+    # Um gradiente pode somar dois saltos no mesmo sentido. Quando há
+    # saltos opostos antes e depois, exija o contraste no passo comum.
+    # Nos demais casos, preserve a borda suavizada pela compressão.
+    def entre(saltos):
+        antes = np.logical_or.accumulate(saltos, axis=0)
+        depois = np.logical_or.accumulate(saltos[::-1], axis=0)[::-1]
+        return antes & depois
+
+    contraste = np.abs(gradientes)
+    outro = np.maximum(contraste[:-1], contraste[1:]) - modulo
+    soma = (outro >= _GRADIENTE_MINIMO) & (modulo < limiar)
+    if np.any(comuns & soma):
+        entre_descidas = entre(passo <= -_GRADIENTE_MINIMO)
+        entre_subidas = entre(passo >= _GRADIENTE_MINIMO)
+        comuns &= ~(soma & np.where(passo > 0, entre_descidas, entre_subidas))
+    return (comuns[:-1] | comuns[1:]) & (contraste[1:-1] >= limiar)
+
+
 def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
     original = painel(alargar(fortes))
     # Uma marca intermediária pode fundir faixas já distintas. Preserve
@@ -150,8 +177,7 @@ def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
 
     # Uma transição larga produz dois gradientes consecutivos no mesmo
     # sentido. Um risco de uma célula produz dois isolados e opostos.
-    contraste = np.abs(gy)
-    bordas = contraste >= _GRADIENTE_MINIMO
+    bordas = np.abs(gy) >= _GRADIENTE_MINIMO
     pares = bordas[:-1] & bordas[1:] & (gy[:-1] * gy[1:] > 0)
     duplas = np.zeros_like(candidatas)
     duplas[:-1] |= pares
@@ -173,7 +199,7 @@ def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
     # Só os pontos espessos contam para o apoio em cada região. Confira
     # a borda da própria base antes de aplicar a tolerância de uma célula.
     locais = candidatas & duplas
-    locais[84:97] &= contraste[84:97] >= limiar_base(luz)
+    locais[84:96] &= bordas_base(luz, gy, pares)
     return painel(alargar(locais))
 
 

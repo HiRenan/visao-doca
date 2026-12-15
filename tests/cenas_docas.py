@@ -138,6 +138,22 @@ def apoios_parciais(vao):
         yield "sem base", tom, sombra, iluminada
 
 
+def marcas_proximas(vao, polaridade=1):
+    """Separe as marcas por uma ou duas células de fundo e varie só a luz."""
+    _, fundo = par_com_faixa("sem base", vao)
+    casos = (("sombra", 2, 14, 88), ("risco", 1, 26, 87), ("centro", 1, 26, 87))
+    for tipo, altura, contraste, y in casos:
+        marca = fundo.copy()
+        tom = 100 - polaridade * contraste
+        pintar_faixa(marca, vao, 0, 91, 100, 91 + altura, tom)
+        if tipo == "centro":
+            pintar_faixa(marca, vao, 20, 91, 80, 93, tom)
+        luz, par, afastadas = fundo.copy(), marca.copy(), marca.copy()
+        for imagem, inicio in ((luz, y), (par, y), (afastadas, y - 1)):
+            pintar_faixa(imagem, vao, 0, inicio, 100, inicio + 2, 100 + polaridade * 14)
+        yield tipo, marca, luz, par, afastadas
+
+
 def gravar(entrada, imagens, taxa=10, filtro="null"):
     largura, altura = imagens[0].size
     subprocess.run([
