@@ -112,6 +112,16 @@ class TestEvidencia(unittest.TestCase):
                     imagens.extend([luz] * 10 + [afastadas] * 10)
                 self.conferir_inconclusivo(*self.medir(imagens, vao))
 
+    def test_marcas_na_borda_da_base_nao_confirmam_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, marcas_na_borda
+
+        for vao in (RETO, INCLINADO):
+            for sinal in (-1, 1):
+                with self.subTest(vao=vao, sinal=sinal):
+                    isolada, par = marcas_na_borda(vao, sinal)
+                    imagens = [isolada] * 10 + [par] * 10 + [isolada] * 10
+                    self.conferir_inconclusivo(*self.medir(imagens, vao))
+
     def test_apoio_da_base_parcial_nao_confirma_fechamento(self):
         from cenas_docas import INCLINADO, RETO, apoios_parciais
 

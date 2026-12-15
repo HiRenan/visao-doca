@@ -129,15 +129,41 @@ class TestSinais(unittest.TestCase):
                         self.assertFalse(painel["bases_y"])
                         self.assertFalse(painel["base_continua"])
 
+    def test_marcas_na_borda_da_base_consideram_os_dois_extremos(self):
+        from cenas_docas import INCLINADO, RETO, marcas_na_borda, pintar_faixa
+
+        # A última dupla reflete a de 83–90 junto ao fim da grade útil.
+        faixas = ((81, 87, 90), (82, 87, 90), (83, 87, 90), (84, 87, 90), (83, 90, 93), (89, 91, 96))
+        for vao, sinal, faixa in product((RETO, INCLINADO), (-1, 1), faixas):
+            with self.subTest(vao=vao, sinal=sinal, faixa=faixa):
+                _, par = marcas_na_borda(vao, sinal, *faixa)
+                leitura, medidas = analisar(par, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+                # Distribua cada borda externa por dois passos de sete níveis.
+                inicio, _, fim = faixa
+                pintar_faixa(par, vao, 0, inicio, 100, inicio + 1, 100 + sinal * 7)
+                pintar_faixa(par, vao, 0, fim - 1, 100, fim, 100 - sinal * 7)
+                self.assertEqual(analisar(par, vao)[0][:2], ("inconclusiva", None))
+
+    def test_marcas_na_borda_da_base_ignoram_junta_distante(self):
+        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+
+        # A base suavizada volta ao fundo. A junta em 74 fica longe da entrada.
+        _, imagem = par_com_faixa("sem base", RETO)
+        for y, tom in enumerate((86, 74, 93), start=91):
+            pintar_faixa(imagem, RETO, 0, y, 100, y + 1, tom)
+        self.assertEqual(analisar(imagem, RETO)[0][:2], ("fechada", None))
+
     def test_marcas_proximas_preservam_uma_borda_suavizada(self):
         from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
 
-        for vao, sinal in product((RETO, INCLINADO), (-1, 1)):
-            with self.subTest(vao=vao, sinal=sinal):
+        for vao, sinal, y in product((RETO, INCLINADO), (-1, 1), (91, 94)):
+            with self.subTest(vao=vao, sinal=sinal, y=y):
                 _, imagem = par_com_faixa("sem base", vao)
                 # Uma transição de 26 níveis distribuída por dois passos.
-                pintar_faixa(imagem, vao, 0, 91, 100, 92, 100 + sinal * 14)
-                pintar_faixa(imagem, vao, 0, 92, 100, 100, 100 + sinal * 26)
+                pintar_faixa(imagem, vao, 0, y, 100, y + 1, 100 + sinal * 14)
+                pintar_faixa(imagem, vao, 0, y + 1, 100, 100, 100 + sinal * 26)
                 leitura, medidas = analisar(imagem, vao)
                 self.assertEqual(leitura[:2], ("fechada", None))
                 self.assertTrue(medidas["painel"]["base_continua"])

@@ -154,6 +154,15 @@ def marcas_proximas(vao, polaridade=1):
         yield tipo, marca, luz, par, afastadas
 
 
+def marcas_na_borda(vao, polaridade, inicio=83, fundo=87, fim=90):
+    """Deixe uma célula de fundo entre duas marcas de sentidos opostos."""
+    _, isolada = par_com_faixa("sem base", vao)
+    pintar_faixa(isolada, vao, 0, fundo + 1, 100, fim, 100 - polaridade * 14)
+    par = isolada.copy()
+    pintar_faixa(par, vao, 0, inicio, 100, fundo, 100 + polaridade * 14)
+    return isolada, par
+
+
 def gravar(entrada, imagens, taxa=10, filtro="null"):
     largura, altura = imagens[0].size
     subprocess.run([

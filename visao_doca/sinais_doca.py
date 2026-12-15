@@ -141,29 +141,39 @@ def limiar_base(luz):
 
 def bordas_base(luz, gy, pares):
     """Confira a transição comum aos dois gradientes que apoiam a base."""
-    # Para as bordas em 84–95, inclua o vizinho de cada extremo.
-    gradientes = gy[83:97]
-    passo = np.diff(luz[83:97], axis=0)
+    # As bordas em 84–95 podem participar dos pares 83/84 até 94/95.
+    # A linha 96 tem luminância válida, mas já não tem gradiente.
+    inicio, fim = 83, 96
+    gradientes = gy[inicio:fim]
+    passo = np.diff(luz[inicio:fim], axis=0)
     modulo = np.abs(passo)
-    comuns = pares[83:96] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
+    comuns = pares[inicio:fim - 1] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
     limiar = limiar_base(luz)
 
-    # Um gradiente pode somar dois saltos no mesmo sentido. Quando há
-    # saltos opostos antes e depois, exija o contraste no passo comum.
-    # Nos demais casos, preserve a borda suavizada pela compressão.
-    def entre(saltos):
-        antes = np.logical_or.accumulate(saltos, axis=0)
-        depois = np.logical_or.accumulate(saltos[::-1], axis=0)[::-1]
-        return antes & depois
+    def oposta(a, b, sentido):
+        # As duas amostras devem ficar entre a e b, inclusive. A compressão
+        # pode distribuir o retorno ao fundo por dois passos.
+        diretas = np.diff(luz[a:b + 1], axis=0)
+        duplas = gy[a + 1:b]
+        return (np.any(diretas * sentido <= -_GRADIENTE_MINIMO, axis=0)
+                | np.any(duplas * sentido <= -_GRADIENTE_MINIMO, axis=0))
 
     contraste = np.abs(gradientes)
     outro = np.maximum(contraste[:-1], contraste[1:]) - modulo
     soma = (outro >= _GRADIENTE_MINIMO) & (modulo < limiar)
-    if np.any(comuns & soma):
-        entre_descidas = entre(passo <= -_GRADIENTE_MINIMO)
-        entre_subidas = entre(passo >= _GRADIENTE_MINIMO)
-        comuns &= ~(soma & np.where(passo > 0, entre_descidas, entre_subidas))
-    return (comuns[:-1] | comuns[1:]) & (contraste[1:-1] >= limiar)
+    # Se há uma borda oposta de cada lado, o passo comum precisa atingir
+    # o limiar sozinho. Limite a busca à altura da base para evitar juntas distantes.
+    alcance = len(passo)
+    for i in np.flatnonzero((comuns & soma).any(axis=1)):
+        y = inicio + i
+        sentido = np.sign(passo[i])
+        antes = oposta(y - alcance, y, sentido)
+        depois = oposta(y + 1, min(y + 1 + alcance, fim), sentido)
+        comuns[i] &= ~(soma[i] & antes & depois)
+
+    # A última borda só pode receber apoio do par 94/95.
+    comuns[:-1] |= comuns[1:]
+    return comuns & (contraste[1:] >= limiar)
 
 
 def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
