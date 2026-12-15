@@ -131,6 +131,48 @@ class TestArquivoPresencas(unittest.TestCase):
                 sintetizar(self.entrada, [(0, [dict(p, escore=escore)])], 100, confianca=minimo)
                 self.assertIn("escore", self.recusar())
 
+    def test_fatores_convertidos_antes_do_produto_no_limiar(self):
+        # Com o fator maior, o produto atinge o mínimo de 0,3. Com 0,48, fica um passo abaixo.
+        for campo in ("objeto", "classe_pessoa"):
+            p = dict(pessoa(700), objeto=0.625, classe_pessoa=0.625)
+            for fator, escore, minimo, aceita in (
+                (0.48000001907348633, 0.30000001192092896, 0.3, True),
+                (0.48, 0.30000001192092896, 0.3, False),
+                (0.48, 0.29999998211860657, 0.3, False),
+                (0.48, 0.29999998211860657, 0.29, True),
+                (0.47999998927116394, 0.29999998211860657, 0.3, False),
+                (0.47999998927116394, 0.29999998211860657, 0.29, True),
+            ):
+                with self.subTest(campo=campo, fator=fator, escore=escore, minimo=minimo):
+                    self.saida.unlink(missing_ok=True)
+                    p[campo], p["escore"] = fator, escore
+                    sintetizar(self.entrada, [(0, [p])], 500, hz=2, confianca=minimo)
+                    if aceita:
+                        dados = self.sem_extras()
+                        mesa, = [d["resumo"] for d in dados if d.get("resumo", {}).get("zona") == "mesa"]
+                        self.assertEqual(mesa["ocupacao_s"], 0.5)
+                    else:
+                        self.assertIn("escore", self.recusar())
+
+    def test_recusa_produto_decimal_acima_do_produto_do_detector(self):
+        p = dict(pessoa(700), objeto=0.8, classe_pessoa=0.9, escore=0.72)
+        sintetizar(self.entrada, [(0, [p])], 500, hz=2, confianca=0.72)
+        self.assertIn("escore", self.recusar())
+
+    @unittest.skipUnless(find_spec("numpy"), "Confronto com o detector requer NumPy")
+    def test_escores_sinteticos_conferem_com_o_tensor_do_detector(self):
+        from test_yolox import incluir, previsao
+        from visao_doca.yolox import decodificar
+
+        t = Transformacao.criar((1000, 500), [0, 0, 1, 1], None)
+        tensor = previsao()
+        incluir(tensor, 448, 160, 32, 128, objeto=0.8, pessoa=0.9)
+        self.assertEqual(decodificar(tensor, t, 0.72, 0.45), [])
+        detectada, = decodificar(tensor, t, 0.71, 0.45)
+        sintetica = pessoa(700)
+        for campo in ("objeto", "classe_pessoa", "escore"):
+            self.assertEqual(sintetica[campo], detectada[campo])
+
     def test_iou_no_limiar_apos_transformacao_inversa_do_recorte(self):
         recorte = [0.6, 0.2, 0.87, 0.91]
         t = Transformacao.criar((1000, 500), [0, 0, 1, 1], recorte)

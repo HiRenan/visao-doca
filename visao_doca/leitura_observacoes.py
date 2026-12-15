@@ -118,10 +118,11 @@ def conferir_pessoa(p, area, docas, minimo):
     exigir(p["zonas"] == zonas(docas, p["posicao"]), "as zonas da pessoa")
     exigir(all(numero(p[k]) and 0 < p[k] <= 1 for k in ("escore", "objeto", "classe_pessoa")),
            "os escores da pessoa")
-    # O detector multiplica os dois sinais em float32 e converte o mínimo para a mesma precisão.
+    # No tensor, os dois fatores já estão em float32 antes da multiplicação.
+    produto = float32(p["objeto"]) * float32(p["classe_pessoa"])
     escore = float32(p["escore"])
-    exigir(escore > 0 and escore == float32(p["objeto"] * p["classe_pessoa"])
-           and escore >= float32(minimo), "o escore da pessoa")
+    exigir(escore > 0 and escore == float32(produto) and escore >= float32(minimo),
+           "o escore da pessoa")
 
 
 def conferir_sobreposicoes(pessoas, limite):

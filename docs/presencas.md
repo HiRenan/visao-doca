@@ -17,7 +17,9 @@ O comando retorna 0 após publicar o diagnóstico, 1 em falha de leitura, valida
 
 O leitor compara cada par de caixas do mesmo PTS com o limite de sobreposição do detector. A razão entre a área de interseção e a de união (IoU) pode alcançar o limite. Se o ultrapassar mesmo considerando o arredondamento das bordas na conversão de coordenadas, o arquivo é recusado por inteiro. A ordem das caixas é livre. Com `--iou 1`, o produtor permite até caixas iguais.
 
-O produto dos escores e a comparação com `--confianca` usam a precisão `float32` do detector. **Evite um mínimo tão pequeno que vire zero nessa precisão.** Por exemplo, com `--confianca 1e-50`, o produtor pode gravar caixas de escore zero. O consumidor exige escores positivos e recusa esse arquivo. Nesse caso, gere novas observações com um mínimo que permaneça positivo nessa precisão, como o padrão 0,3.
+O leitor converte `objeto` e `classe_pessoa` para `float32` antes de multiplicá-los, como faz o detector. Nessa mesma precisão, o produto deve coincidir com `escore` e atingir o mínimo de `--confianca`.
+
+**Evite um mínimo tão pequeno que vire zero nessa precisão.** Por exemplo, com `--confianca 1e-50`, o produtor pode gravar caixas de escore zero. O consumidor exige escores positivos e recusa esse arquivo. Nesse caso, gere novas observações com um mínimo que permaneça positivo nessa precisão, como o padrão 0,3.
 
 Guarde a entrada e o diagnóstico fora do Git. Contêm identificadores locais, hashes, posições e tempos que permitem localizar trechos da gravação.
 
@@ -96,8 +98,8 @@ Medianas de três execuções no Windows com Python 3.13.5 e `-S`, incluindo val
 
 | Amostragem | Duração | Tempo decorrido | CPU do Python | Saída |
 | --- | ---: | ---: | ---: | ---: |
-| 2 Hz | 1 800 s | 0,459 s | 0,438 s | 5 227 459 bytes |
-| 10 Hz | 360 s | 0,385 s | 0,391 s | 2 280 825 bytes |
+| 2 Hz | 1 800 s | 0,386 s | 0,391 s | 5 328 259 bytes |
+| 10 Hz | 360 s | 0,351 s | 0,328 s | 2 381 625 bytes |
 
 A resolução do relógio de CPU limita a comparação de tempos curtos. O arquivo cresce com as amostras e os blocos de movimento. A memória cresce com as posições dos rastros. Com limite de IoU abaixo de 1 e `n` caixas por amostra, a validação verifica até `n × (n − 1) / 2` pares.
 

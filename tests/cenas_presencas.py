@@ -31,7 +31,9 @@ def pessoa(x, y=350, altura=200):
     return {
         "caixa": caixa, "posicao": [(caixa[0] + caixa[2]) / 2, caixa[3]],
         "altura": caixa[3] - caixa[1], "cortada": 0 in caixa or 1 in caixa,
-        "objeto": 0.8, "classe_pessoa": 0.9, "escore": 0.72,
+        # Valores emitidos pelo detector para 0,8 e 0,9 no tensor float32.
+        "objeto": 0.800000011920929, "classe_pessoa": 0.8999999761581421,
+        "escore": 0.7199999690055847,
     }
 
 
