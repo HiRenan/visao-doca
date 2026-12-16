@@ -42,7 +42,9 @@ Quando dois pontos coincidem na imagem, os círculos não permitem distinguir as
 
 Confira o início e o fim ao lado do ID de cada visita, mesmo sem aviso. Uma borda do arquivo limita o que se pode afirmar fora da gravação. Uma lacuna da visita indica que se perdeu a evidência da transição daquele rastro. A perda de amostras de todas as pessoas aparece nos sinais da doca. O movimento pode ser incerto mesmo durante uma visita contínua.
 
-A porta e o fluxo usam todos os quadros. Para pessoas, o detector recebe a área útil a 2 Hz, com escore mínimo de 0,3 e IoU de 0,45. Cada transição pode atrasar até o próximo PTS amostrado e uma visita breve pode se perder. Um passo maior que 0,75 s interrompe o vínculo e deixa uma lacuna nos sinais. O aviso de espera exige 30 s contínuos e o de permanência, 20 s. A confiança é heurística. Ainda não há detecção de gestos.
+A porta e o fluxo usam todos os quadros. Para pessoas, o detector recebe a área útil a 2 Hz, com escore mínimo de 0,3 e IoU de 0,45. Cada transição pode atrasar até o próximo PTS amostrado e uma visita breve pode se perder. Um passo maior que 0,75 s interrompe o vínculo e deixa uma lacuna nos sinais. O aviso de espera exige 30 s contínuos e o de permanência, 20 s. A confiança é heurística.
+
+Para [revisar uma interação](docs/regras.md#interações), procure no painel a indicação de lateral ou base, inclusive com a porta fechada. Após uma aproximação, o programa procura uma extensão e um recuo nos pixels do vão em todos os quadros. A revisão acompanha o gesto desde o primeiro sinal localizado, sem tempo mínimo. Pode haver uma revisão inteira entre duas posições do rastro. Se faltar aproximação ou retorno visível, o gesto pode se perder.
 
 ### Reproduzir a espera sintética em PowerShell
 

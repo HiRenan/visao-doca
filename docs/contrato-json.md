@@ -1,6 +1,6 @@
 # Resultado por vídeo · contrato JSON 1.0
 
-O comando [`processar` com modelo](../README.md#processar-com-análise-visual) aplica as [regras de revisão](regras.md) de espera e permanência em CPU. Sem modelo, estado e fluxo ficam inconclusivos por toda a duração. A interação no exemplo serve para conferir a apresentação de um gesto já descrito.
+O comando [`processar` com modelo](../README.md#processar-com-análise-visual) aplica as [regras de revisão](regras.md) de espera, permanência e interação em CPU. Sem modelo, estado e fluxo ficam inconclusivos por toda a duração. A interação no exemplo serve para conferir a apresentação de um gesto já descrito.
 
 Comece pelos exemplos completos. Em [42 s com ocorrências](exemplos/com-ocorrencias.json), há dois avisos e uma interação para revisão. Em [38 s sem ocorrências](exemplos/sem-ocorrencias.json), a visita continua visível enquanto uma obstrução interrompe as contagens.
 
@@ -83,6 +83,8 @@ Registre uma ocorrência por trecho contínuo que satisfaz a regra, mesmo se est
 | `espera_doca` | `aviso` | `null` | Porta aberta, `veiculo` igual a `false` e fluxo `sem_transferencia` por pelo menos `espera_doca_s`. |
 | `permanencia` | `aviso` | Obrigatório | Na mesma visita à zona `critica`, movimento `pouco`, porta aberta e fluxo `sem_transferencia` por pelo menos `permanencia_s`. |
 | `interacao` | `revisao` | Use `null` se não houver vínculo seguro. | Gesto localizado junto à fresta ou à base da porta, mesmo fechada. Sem limiar de tempo. |
+
+Para uma interação, `processar` indica a região em `sinais`. Entre visitas do mesmo rastro e da mesma doca que contêm todo o episódio, prefere `critica`, depois `mesa` e por fim `circulacao`. Um gesto sustentado fora dessas visitas ou que atravessa seus limites sem caber em nenhuma delas recebe `visita_id` nulo. A escolha do vínculo não altera a duração das visitas.
 
 A confiança é **heurística**. Use `alta` para sinais claros e consistentes, `media` quando há uma limitação localizada e `baixa` quando os sinais necessários ainda são distinguíveis com pouca nitidez. A escala descreve a evidência e não expressa uma probabilidade calibrada. Se faltar um sinal necessário, interrompa a avaliação mesmo que outros sinais sejam fortes.
 

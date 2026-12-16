@@ -1,6 +1,6 @@
 # Regras de revisão de docas e presenças
 
-O módulo `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando [`processar` com modelo](../README.md#processar-com-análise-visual) usa essas decisões no vídeo marcado e no [JSON](contrato-json.md). Sem o modelo, a cópia tem relógio e indica ausência de análise visual. A interação descrita aqui ainda depende de evidência fornecida para revisão.
+O módulo `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando [`processar` com modelo](../README.md#processar-com-análise-visual) reúne essas decisões e as revisões de `visao_doca.gestos` no vídeo marcado e no [JSON](contrato-json.md). Sem o modelo, a cópia tem relógio e indica ausência de análise visual.
 
 | O que revisar | Quando sinalizar |
 | --- | --- |
@@ -40,7 +40,37 @@ Cada retorno abre outra visita. Uma pausa máxima configurada pode agrupar visit
 
 ### Interações
 
-Descreva o que se moveu, onde e o que ficou encoberto. Por exemplo, uma mão desce até a fresta inferior, a borda encobre os dedos e a mão se afasta. A trajetória visível justifica rever o trecho. O contato pode ser incerto. A simples presença perto da porta ou um movimento sem localização suficiente não justificam a revisão. Nunca atribua identidade, intenção ou crime.
+Confira em que região houve movimento, como ele começou e quando recuou. O programa mede posições de caixas e diferenças entre imagens. Esses sinais não identificam uma mão, contato, conteúdo ou transferência. Nunca atribua identidade, intenção ou crime.
+
+O detector de pessoas continua a 2 Hz. Para localizar um gesto entre amostras, a análise reutiliza a leitura de todos os quadros do fluxo e projeta as [laterais e a base calibradas](observacoes.md#como-calibrar-uma-vista) no recorte. A avaliação independe de abertura, veículo, operação ou mesa. Uma base de porta fechada pode estar visível mesmo quando a avaliação de transferência não se aplica.
+
+1. A posição inferior da caixa deve se aproximar da região móvel em pelo menos 12% da altura de uma caixa anterior do mesmo rastro nos últimos 2 s. A janela busca evidência anterior. Não há espera para confirmar um gesto.
+2. A referência usa dois quadros locais estáveis. A diferença de pelo menos 24 níveis na média dos canais RGB deve formar blocos vizinhos de 2 × 2. Uma mesma região conexa deve chegar à faixa e à vizinhança de um único corpo. O ponto de referência do corpo fica no eixo da caixa, 70% da altura acima do ponto inferior. Meça as distâncias a partir desse ponto. A região deve passar a uma distância de até 18% da altura da caixa e alcançar a faixa a uma distância de pelo menos 20%.
+3. A ponta localizada na faixa precisa avançar pelo menos 8% da altura inicial e recuar pelo menos 6% a partir do maior alcance. Um salto superior a 30% da altura entre imagens quebra a sequência. A revisão cobre do primeiro sinal localizado ao primeiro PTS de retorno à referência. O canto pode citar lateral e base no mesmo episódio. Um novo alcance após o retorno pode produzir outra revisão na mesma visita.
+
+Uma lacuna de imagens acima de 0,25 s, perda do rastro ou da evidência local impede completar o percurso através da interrupção. Mudanças extensas, como luz ou portão, podem invalidar a referência. Se duas docas explicarem simultaneamente o gesto do mesmo rastro, a análise se abstém. Confira os [critérios de vínculo com a visita](contrato-json.md#ocorrências).
+
+Essas proporções são hipóteses técnicas. O método pode perder um gesto já em curso no início da gravação, sem retorno, com pouco contraste ou encoberto. Uma sombra ou um objeto com o mesmo percurso junto ao corpo pode gerar uma revisão indevida. A confiança média descreve a limitação de amostrar o corpo e estimar a extensão por contraste.
+
+#### Conferir os controles sintéticos
+
+Na raiz, com os opcionais do README e o peso local em `VISAO_DOCA_YOLOX`, execute em PowerShell
+
+```powershell
+python -B -m unittest discover -s tests -p "test_gestos*.py" -v
+python -B -c "import sys; sys.path.insert(0, 'tests'); from ensaio_gestos import comparar, custo; comparar(); custo()"
+```
+
+Na matriz de 18 cenas com caixas controladas a 2 Hz, o controle de proximidade mede a distância do ponto inferior à faixa mais próxima. Propõe um trecho enquanto essa distância não exceder 45% da altura da caixa. Cada referência pode corresponder a uma única previsão na mesma doca, visita e região com sobreposição de tempo. O canto admite uma das duas faixas. Um acerto assim pode ter limites imprecisos. Por visita, conte se houve alguma revisão, mesmo que dois gestos caibam nela.
+
+| Método | Episódios encontrados de 11 | Perdidos | Falsos | Duplicatas | Visitas encontradas de 10 | Visitas com falso aviso |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Proximidade | 10 | 1 | 7 | 0 | 10 | 7 |
+| Aproximação, extensão e recuo | 9 | 2 | 0 | 0 | 8 | 0 |
+
+A proximidade agrupou dois gestos e sinalizou até a passagem paralela. A sequência separou o gesto de 1,1 a 1,4 s do gesto de 1,5 a 1,8 s. Perdeu o gesto sem aproximação e o gesto sem retorno. Em MP4 com YOLOX real, a silhueta desenhada gerou uma revisão e a mesma silhueta parada após se aproximar não gerou nenhuma. Outra figura, mais simples, passou despercebida pelo detector. Os desenhos permitem reproduzir o comportamento e medir o custo local. A acurácia em câmera depende de uma referência humana independente.
+
+Em 1.000 quadros RGB de 640 × 360 a 10 Hz com uma doca e um rastro, a mediana de CPU do Python passou de 0,172 s para 0,469 s ao acrescentar a revisão ao fluxo. O custo adicional foi de cerca de 0,30 ms por quadro. O ensaio alternou seis execuções de cada versão depois do aquecimento. A medição em memória exclui inferência, decodificação e gravação do MP4.
 
 ## Como decidir
 
