@@ -87,7 +87,11 @@ def detalhes(o, marcador):
     if o["confirmacao_s"] is not None:
         exato = str(float(o["confirmacao_s"])).removesuffix(".0").replace(".", ",")
         tempo += f"  |  Confirmação em {exato} s"
+    else:
+        tempo += f"  |  Fim em {segundos(o['fim_s'])} s"
     yield TEXTO, tempo
+    if o["decisao"] == "revisao":
+        yield SINAL, o["motivo"]
     if o["limite_inicio"] != "observado" or o["limite_fim"] != "observado":
         yield SINAL, f"Limites do trecho ({o['limite_inicio']} / {o['limite_fim']})"
     for sinal in o["sinais"]:

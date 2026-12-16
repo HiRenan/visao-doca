@@ -1,0 +1,143 @@
+from copy import deepcopy
+from fractions import Fraction
+from importlib.util import find_spec
+import unittest
+
+from test_avisos import aberto, visita
+from visao_doca.amostragem import amostrar
+from visao_doca.gestos import Alcance, Corpo, Episodio, Sequencia, sem_disputa
+from visao_doca.resultado import montar
+from visao_doca.video import Faixa
+
+
+class TestSequencia(unittest.TestCase):
+    def test_docas_em_disputa_nao_duplicam_a_acao_ou_cortam_outro_rastro(self):
+        inicial = Episodio("A", "r1", "base", 0, 5)
+        outro = Episodio("B", "r2", "base", 5, 10)
+        depois = Episodio("B", "r1", "base", 20, 25)
+        disputa = [Episodio("A", "r1", "base", 5, 20),
+                   Episodio("B", "r1", "base", 5, 10), Episodio("B", "r1", "base", 12, 15)]
+        self.assertCountEqual(sem_disputa([depois, outro, *disputa, inicial]), [inicial, outro, depois])
+
+    def test_amostras_do_gesto_breve_e_pts_irregulares(self):
+        for hz in (10, 30):
+            faixa = Faixa(30000, 12345, list(range(0, 120000, 30000 // hz)), 120000)
+            for tempos, n in ((faixa.pts, 3 * hz // 10), (amostrar(faixa, 2, 0, None).pts, 0)):
+                self.assertEqual(sum(33000 <= t < 42000 for t in tempos), n)
+        faixa = Faixa(1000, 12345, [0, 490, 505, 999, 1040, 1190, 1320, 1400, 1510, 1990,
+                                    2010, 2500, 2900, 3050, 3500], 4000)
+        self.assertEqual(amostrar(faixa, 2, 0, None).pts,
+                         [0, 505, 1040, 1510, 2010, 2500, 3050, 3500])
+
+    def test_so_retorno_observado_com_vinculo_continuo_fecha_o_episodio(self):
+        for interrupcao in ("nenhuma", "perda", "retomada", "oclusão", "salto"):
+            with self.subTest(interrupcao=interrupcao):
+                seq = Sequencia("A", 1000)
+                seq.amostrar(0, {"r": (Corpo((300, 320), 120), False)})
+                perto = Corpo((300, 288), 120)
+                seq.amostrar(505, {"r": (perto, True)})
+                curto = Alcance("base", (330, 225))
+                seq.medir(859, {"r": curto})
+                seq.medir(936, {"r": Alcance("base", (345, 245))})
+                if interrupcao == "perda":
+                    seq.amostrar(1000, {})
+                if interrupcao == "oclusão":
+                    seq.medir(1000, None)
+                seq.amostrar(1010, {"r": (Corpo((330, 288), 120) if interrupcao == "salto"
+                                           else perto, interrupcao != "retomada")})
+                seq.medir(1120, {"r": curto})
+                seq.medir(1190, {})
+                esperado = [Episodio("A", "r", "base", 859, 1190)]
+                self.assertEqual(seq.episodios, esperado if interrupcao == "nenhuma" else [])
+
+    def test_contem_toda_a_acao_sem_dividir_visitas_ou_afetar_avisos(self):
+        faixa = Faixa(30000, 1300, [], 1350000)
+        linhas = {"A": [aberto(0, 45)], "B": [aberto(0, 45)]}
+        visitas = [visita(0, 45, "trabalho"), visita(0, 45, "proximidade", nome="v2"),
+                   visita(4, 6, "mesa", nome="v3"), visita(0, 45, "mesa", nome="v4", doca="B"),
+                   visita(0, 45, "proximidade", nome="v5", rastro="r2")]
+        base = montar("teste", faixa, linhas, deepcopy(visitas), {})
+        episodios = [Episodio("A", r, "base", a, b) for r, a, b in
+                     [("r1", 30551, 120000), ("r1", 120000, 130000), ("r1", 149000, 181000),
+                      ("r3", 200000, 208000)]]
+        dados = montar("teste", faixa, linhas, visitas, {}, episodios=episodios)
+        for campo in ("docas", "presencas", "parametros"):
+            self.assertEqual(dados[campo], base[campo])
+        avisos = [o for o in dados["ocorrencias"] if o["decisao"] == "aviso"]
+        for serie in (avisos, base["ocorrencias"]):
+            for o in serie:
+                del o["id"]
+        self.assertEqual(avisos, base["ocorrencias"])
+        acoes = [o for o in dados["ocorrencias"] if o["tipo"] == "interacao"]
+        self.assertEqual(acoes[0]["inicio_s"], Fraction(30551, 30000))
+        self.assertEqual([o["visita_id"] for o in acoes], ["v2", "v4", "v1", None])
+        self.assertTrue(all(o["confirmacao_s"] is None and o["decisao"] == "revisao" for o in acoes))
+        self.assertTrue(all(o["confianca"]["nivel"] == "media" for o in acoes))
+
+
+@unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
+class TestImagens(unittest.TestCase):
+    def test_nao_soma_extensoes_em_lados_opostos(self):
+        from cenas_gestos import faixa
+        from ensaio_gestos import medir
+
+        for hz in (10, 30):
+            for lado in (-1, 1):
+                for alternar in (False, True):
+                    with self.subTest(hz=hz, lado=lado, alternar=alternar):
+                        dados, _ = medir("base", faixa(hz), lado=lado, alternar=alternar)
+                        self.assertEqual(len(dados["ocorrencias"]), 0 if alternar else 1)
+
+    def test_matriz(self):
+        from ensaio_gestos import CASOS, contar, medir
+
+        totais = []
+        for caso, esperados in CASOS.items():
+            with self.subTest(caso=caso):
+                dados, controle = medir(caso)
+                totais.append(contar(caso, controle) + contar(caso, dados))
+                acoes = dados["ocorrencias"]
+                if caso in ("sem aproximação", "sem retorno"):
+                    esperados = []
+                self.assertEqual(len(acoes), len(esperados))
+                for o, (regiao, inicio, fim) in zip(sorted(acoes, key=lambda o: o["visita_id"]), esperados):
+                    self.assertIn(regiao, " ".join(o["sinais"]))
+                    self.assertEqual((o["inicio_s"] * 10, o["fim_s"] * 10), (inicio, fim))
+                    self.assertIsNotNone(o["visita_id"])
+                if caso == "dupla":
+                    self.assertEqual(len({o["visita_id"] for o in acoes}), 2)
+        self.assertEqual(tuple(map(sum, zip(*totais))), (10, 1, 7, 0, 10, 0, 7, 9, 2, 0, 0, 8, 2, 0))
+
+    def test_movimento_com_dois_corpos_candidatos_e_regiao_pequena(self):
+        from cenas_fluxo import FRENTE
+        from cenas_gestos import cena, faixa
+        from visao_doca.geometria import Transformacao
+        from visao_doca.sinais_gesto import Regiao
+
+        for quadro in ((640, 360), (80, 45)):
+            with self.subTest(quadro=quadro):
+                t = Transformacao.criar(quadro, [0, 0, 1, 1], None)
+                local = Regiao(FRENTE["vao"], t)
+                corpos = {"a": Corpo((304, 288), 120), "b": Corpo((324, 288), 120)}
+                sinais = [local.medir(im.tobytes(), corpos) for im, _ in cena("base", faixa())]
+                self.assertFalse(any(sinais))
+                self.assertEqual(sinais[11:14], [None] * 3)
+
+    def test_tempo_por_pts_e_corte_antes_da_lacuna(self):
+        from cenas_gestos import faixa
+        from ensaio_gestos import medir
+
+        for hz in (10, 30):
+            f = faixa(hz)
+            dados, _ = medir("dois", f)
+            self.assertEqual(len(dados["ocorrencias"]), 2)
+            for acao, inicio in zip(dados["ocorrencias"], (1.1, 1.5)):
+                self.assertAlmostEqual(float(acao["inicio_s"]), inicio, delta=1/hz)
+                self.assertAlmostEqual(float(acao["fim_s"]), inicio + 0.3, delta=1/hz)
+        f = faixa()
+        f.pts[11:15] = [33333, 37101, 39002, 42001]
+        dados, _ = medir("base", f)
+        o, = dados["ocorrencias"]
+        self.assertEqual((o["inicio_s"], o["fim_s"]), (Fraction(33333, 30000), Fraction(42001, 30000)))
+        del f.pts[14:17]
+        self.assertEqual(medir("base", f)[0]["ocorrencias"], [])

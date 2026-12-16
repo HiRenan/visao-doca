@@ -1,0 +1,147 @@
+"""Revisão de uma extensão localizada seguida de recuo no mesmo rastro."""
+
+from dataclasses import dataclass
+from itertools import groupby
+from math import dist
+from typing import NamedTuple
+
+from .intervalos import INTERVALO_MAXIMO
+
+
+class Corpo(NamedTuple):
+    pe: tuple[float, float]
+    altura: float
+
+    def raio(self, ponta):
+        x, y = self.pe
+        return dist((x, y - 0.7 * self.altura), ponta) / self.altura
+
+
+class Alcance(NamedTuple):
+    regiao: str
+    ponta: tuple[float, float]
+
+
+class Episodio(NamedTuple):
+    doca: str
+    rastro: str
+    regiao: str
+    inicio: int
+    fim: int
+
+
+def sem_disputa(episodios):
+    """Duas docas explicam o mesmo movimento de um rastro. Não escolha pelo ID."""
+    ordenados = sorted(episodios, key=lambda e: (e.rastro, e.inicio))
+    for _, serie in groupby(ordenados, key=lambda e: e.rastro):
+        # A sequência de cada doca já não tem sobreposições no mesmo rastro.
+        anterior = None
+        fim = 0
+        for e in serie:
+            if e.inicio >= fim:
+                if anterior:
+                    yield anterior
+                anterior = e
+            else:
+                anterior = None
+            fim = max(fim, e.fim)
+        if anterior:
+            yield anterior
+
+
+@dataclass
+class Gesto:
+    inicio: int
+    corpo: Corpo
+    primeiro: Alcance
+    maior: Alcance
+    ultimo: Alcance
+
+    def acompanhar(self, agora):
+        # Uma troca de lado pode preservar o raio apesar do salto da ponta.
+        if dist(self.ultimo.ponta, agora.ponta) > 0.30 * self.corpo.altura:
+            return False
+        self.ultimo = agora
+        if self.corpo.raio(agora.ponta) > self.corpo.raio(self.maior.ponta):
+            self.maior = agora
+        return True
+
+    def completo(self):
+        # Uma mudança da caixa entre amostras não deve alterar a escala do gesto.
+        pico = self.corpo.raio(self.maior.ponta)
+        return (pico - self.corpo.raio(self.primeiro.ponta) >= 0.08
+                and pico - self.corpo.raio(self.ultimo.ponta) >= 0.06)
+
+
+class Sequencia:
+    def __init__(self, doca, escala):
+        self.doca = doca
+        self.escala = escala
+        self.historico = {}
+        self.ativos = {}
+        self.episodios = []
+
+    def amostrar(self, pts, pessoas):
+        """Cada amostra substitui a anterior, inclusive quando faltam pessoas."""
+        historico = {}
+        for rastro, (corpo, continuo) in pessoas.items():
+            serie = self.historico.get(rastro, []) if continuo else []
+            recentes = [(p, c) for p, c in serie if pts - p <= 2 * self.escala]
+            historico[rastro] = [*recentes, (pts, corpo)]
+            gesto = self.ativos.get(rastro)
+            if gesto and (not continuo or dist(gesto.corpo.pe, corpo.pe) > 0.1 * gesto.corpo.altura):
+                del self.ativos[rastro]
+        self.historico = historico
+        self.ativos = {r: g for r, g in self.ativos.items() if r in historico}
+
+    def medir(self, pts, sinais):
+        # None é perda de evidência. Uma região livre mostra o retorno à referência.
+        if sinais is None:
+            self.ativos.clear()
+            return
+        for rastro in sorted(self.ativos.keys() - sinais.keys()):
+            gesto = self.ativos.pop(rastro)
+            if gesto.completo():
+                self.episodios.append(Episodio(self.doca, rastro, gesto.maior.regiao,
+                                               gesto.inicio, pts))
+        for rastro, alcance in sinais.items():
+            if rastro in self.ativos:
+                if not self.ativos[rastro].acompanhar(alcance):
+                    del self.ativos[rastro]
+                continue
+            serie = self.historico[rastro]
+            _, corpo = serie[-1]
+            perto = dist(corpo.pe, alcance.ponta)
+            if any(pts - p <= 2 * self.escala
+                   and dist(c.pe, alcance.ponta) - perto >= 0.12 * c.altura
+                   for p, c in serie[:-1]):
+                self.ativos[rastro] = Gesto(pts, corpo, alcance, alcance, alcance)
+
+
+def projetar(t, amostra):
+    pessoas = {}
+    for p in amostra:
+        if p["rastro_id"] is None:
+            continue
+        x, y = p["posicao"]
+        pe = t.projetar((x, y))
+        altura = pe[1] - t.projetar((x, y - p["altura"]))[1]
+        pessoas[p["rastro_id"]] = Corpo(pe, altura), p["vinculo"] == "continuo"
+    return pessoas
+
+
+def observar(faixa, t, amostras, quadros, regiao, sequencia):
+    """Use os RGB a caminho do fluxo, inclusive quando a porta está fechada."""
+    maximo = int(faixa.escala * INTERVALO_MAXIMO)
+    corpos = {}
+    for i, (pts, rgb) in enumerate(quadros):
+        fim = faixa.pts[i + 1] if i + 1 < len(faixa.pts) else faixa.duracao
+        if fim - pts > maximo:
+            sequencia.amostrar(pts, {})
+            corpos = {}
+        elif pts in amostras:
+            pessoas = projetar(t, amostras[pts])
+            sequencia.amostrar(pts, pessoas)
+            corpos = {r: c for r, (c, _) in pessoas.items()}
+        sequencia.medir(pts, regiao.medir(rgb, corpos))
+        yield pts, rgb
