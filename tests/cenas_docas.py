@@ -201,6 +201,28 @@ def marcas_no_patamar(vao, polaridade=1, refletida=False):
         yield tipo, vizinha, ambas
 
 
+def luz_em_dois_saltos(vao, saida, polaridade=1, refletida=False, sem=None):
+    """Separe duas luzes por uma faixa fraca e varie a saída de uma delas."""
+    _, imagem = par_com_faixa("sem base", vao)
+
+    def faixa(y, fim, contraste):
+        if refletida:
+            y, fim = 175 - fim, 175 - y  # Reflexão em torno do centro da linha 87.
+        pintar_faixa(imagem, vao, 0, y, 100, fim, 100 + polaridade * contraste)
+
+    if sem != "fixa":
+        faixa(79 if refletida else 77, 84, 14)
+    if sem != "central":
+        faixa(85, 87, -18)
+    if sem != "variavel":
+        faixa(88, 89, 7)
+        faixa(89, 91, 22)
+        for y, contraste in enumerate(saida, 91):
+            faixa(y, y + 1, contraste)
+        faixa(91 + len(saida), 97, 0)
+    return imagem
+
+
 def base_com_junta_distante(vao, contraste=14, polaridade=1, refletida=False):
     """Varie o realce sem alterar a base nem a junta além do fundo."""
     imagens = par_com_faixa("sem base", vao)

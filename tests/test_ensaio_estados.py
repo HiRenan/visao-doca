@@ -129,6 +129,16 @@ class TestEvidencia(unittest.TestCase):
                 imagens = [antes] * 10 + [depois] * 10 + [antes] * 10
                 self.conferir_inconclusivo(*self.medir(imagens, RETO))
 
+    def test_volta_do_patamar_nao_confirma_fechamento_ao_prolongar_a_luz(self):
+        from cenas_docas import RETO, luz_em_dois_saltos
+
+        for saida in ((11, 11, 11), (11, 10, 9)):
+            with self.subTest(saida=saida):
+                curta = luz_em_dois_saltos(RETO, saida[:2])
+                longa = luz_em_dois_saltos(RETO, saida)
+                imagens = [curta] * 10 + [longa] * 10 + [curta] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
     def conferir_fechamento_continuo(self, quadros, resumo):
         self.assertEqual(resumo["estado_pts"]["fechada"], 90000)
         for quadro in quadros:

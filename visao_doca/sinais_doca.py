@@ -173,15 +173,28 @@ def bordas_base(luz, gy, pares):
         # Tome o menor contraste com o patamar nas três primeiras amostras.
         niveis, _, _, saidas = oposto
         apos = np.logical_or.accumulate(saidas, axis=0)
-        apos[3:] &= ~apos[:-3]
-        exterior = np.min(niveis[1:], axis=0, where=apos, initial=np.inf)
-        referencia = salto + (exterior - niveis[0])
+        primeiras = apos.copy()
+        primeiras[3:] &= ~apos[:-3]
+        contrastes = salto + (niveis[1:] - niveis[0])
+        referencia = np.min(contrastes, axis=0, where=primeiras, initial=np.inf)
+
+        # A saída pode continuar depois de um trecho plano. Só separe
+        # outra queda se a luz já voltou à ponta externa do gradiente
+        # com contraste suficiente. Uma nova subida também encerra a saída.
+        minimo = np.minimum.accumulate(np.where(apos, contrastes, np.inf), axis=0)
+        ponta = contrastes[0]
+        voltou = apos & (contrastes <= ponta) & (contrastes >= limiar)
+        nova_queda = np.logical_or.accumulate(voltou, axis=0) & (ponta - contrastes >= _GRADIENTE_MINIMO)
+        outra_marca = nova_queda | (contrastes - minimo >= _GRADIENTE_MINIMO)
+        retorno = apos & ~np.logical_or.accumulate(outra_marca, axis=0)
+        insuficiente = (retorno & (contrastes < limiar)).any(axis=0)
+
         # Uma luz espessa também pode ter tom estável. Exija o mesmo
         # fundo antes da inversão, com contraste suficiente nos dois lados.
         apoio = (distancia >= limiar) & (np.abs(distancia - referencia) < _GRADIENTE_MINIMO)
         apoio &= ~np.logical_or.accumulate(inversao, axis=0)
         sustentado = (apoio[:-2] & apoio[1:-1] & apoio[2:]).any(axis=0)
-        return saidas[:-2].any(axis=0) & (referencia >= limiar) & sustentado
+        return saidas[:-2].any(axis=0) & (referencia >= limiar) & ~insuficiente & sustentado
 
     def avaliar(lado, oposto, salto):
         niveis, passos, duplas, saidas = lado
