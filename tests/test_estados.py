@@ -213,12 +213,12 @@ class TestSinais(unittest.TestCase):
         pintar_faixa(imagem, RETO, 0, 94, 100, 95, 93)
         pintar_faixa(imagem, RETO, 0, 95, 100, 96, 86)
         # Em 96 a queda pode continuar plana, subir só 7 ou chegar a
-        # outra luz. Em nenhum dos três casos se vê o fundo de novo.
-        for tom in (86, 93, 114):
+        # outra luz. Só o fundo em 100 comprova a volta na última célula.
+        for tom in (86, 93, 114, 100):
             with self.subTest(tom=tom):
                 pintar_faixa(imagem, RETO, 0, 96, 100, 97, tom)
                 leitura, medidas = analisar(imagem, RETO)
-                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertEqual(leitura[:2], ("fechada" if tom == 100 else "inconclusiva", None))
                 ruido = imagem.copy()
                 pintar_faixa(ruido, RETO, 0, 97, 100, 100, 255)
                 self.assertEqual(analisar(ruido, RETO), (leitura, medidas))
@@ -242,6 +242,26 @@ class TestSinais(unittest.TestCase):
                 pico = luz.copy()
                 pintar_faixa(pico, RETO, 0, y, 100, y + 1, 111)
                 self.assertEqual(analisar(pico, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_volta_do_patamar_confere_o_pico_na_ponta_da_busca(self):
+        from cenas_docas import RETO, luz_com_pico_na_ponta, pintar_faixa
+
+        for sinal in (-1, 1):
+            luz, pico = luz_com_pico_na_ponta(RETO, sinal)
+            # A volta pode terminar em 72. Só a célula 71 confere o
+            # apoio desse pico. Uma volta que começa em 71 chega tarde.
+            casos = ((luz, ()), (luz, (73,)), (pico, ()), (pico, (70,)), (luz, (71, 70)))
+            for imagem, linhas in casos:
+                with self.subTest(sinal=sinal, pico=imagem is pico, linhas=linhas):
+                    teste = imagem.copy()
+                    for y in linhas:
+                        pintar_faixa(teste, RETO, 0, y, 100, y + 1, 100 + sinal * 11)
+                    leitura, medidas = analisar(teste, RETO)
+                    self.assertEqual(leitura[:2], ("inconclusiva", None))
+                    self.assertEqual(medidas["painel"]["apoio_base"], [0, 0, 0])
+
+            pintar_faixa(pico, RETO, 0, 71, 100, 72, 100 + sinal * 11)
+            self.assertEqual(analisar(pico, RETO)[0][:2], ("fechada", None))
 
     def test_volta_do_patamar_preserva_base_com_junta_distante_na_janela(self):
         from cenas_docas import RETO, base_com_junta_distante, pintar_faixa

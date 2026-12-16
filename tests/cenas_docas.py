@@ -223,6 +223,17 @@ def luz_em_dois_saltos(vao, saida, polaridade=1, refletida=False, sem=None):
     return imagem
 
 
+def luz_com_pico_na_ponta(vao, polaridade=1):
+    """Prolongue a saída da luz e varie só a última amostra de retorno."""
+    luz = luz_em_dois_saltos(vao, (7, 7, 7), polaridade, refletida=True)
+    pintar_faixa(luz, vao, 0, 70, 100, 76, 100)
+    pintar_faixa(luz, vao, 0, 76, 100, 84, 100 + polaridade * 7)
+    pintar_faixa(luz, vao, 0, 74, 100, 75, 100 - polaridade * 4)
+    pico = luz.copy()
+    pintar_faixa(pico, vao, 0, 72, 100, 73, 100 + polaridade * 11)
+    return luz, pico
+
+
 def base_com_junta_distante(vao, contraste=14, polaridade=1, refletida=False):
     """Varie o realce sem alterar a base nem a junta além do fundo."""
     imagens = par_com_faixa("sem base", vao)

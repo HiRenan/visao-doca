@@ -159,11 +159,11 @@ def bordas_base(luz, gy, pares):
     def contexto(a, b, sentido, *, acima):
         # Percorra cada lado a partir do passo comum, sem incluí-lo.
         # Oriente a luz para que a volta do patamar seja sempre decrescente.
-        # Acima ainda há uma célula para completar a queda e duas para
-        # ver a volta. Só os passos dentro da busca podem iniciar bordas.
+        # Acima há uma célula para completar a queda, duas para a volta
+        # e uma para conferir seu apoio. Só os passos da busca iniciam bordas.
         duplas = gy[a + 1:b] * sentido
         if acima:
-            niveis = luz[a - 3:b + 1][::-1] * -sentido
+            niveis = luz[a - 4:b + 1][::-1] * -sentido
             duplas = duplas[::-1]
         else:
             niveis = luz[a:b + 1] * sentido
@@ -194,12 +194,14 @@ def bordas_base(luz, gy, pares):
         alcancou = np.logical_or.accumulate(voltou, axis=0)
         nova_queda = alcancou & (ponta - contrastes >= _GRADIENTE_MINIMO)
 
-        # Fundo, entrada, vale e volta em um ou dois passos. Um pico
-        # isolado que já perde o contraste na célula seguinte não basta.
-        antes, vale = perfil[:-3], perfil[2:-1]
-        volta = no_fundo(perfil[3:])
-        volta[:-1] &= perfil[4:] >= limiar
-        depois = np.where(volta, perfil[3:], -np.inf)
+        # Fundo, entrada, vale e volta em um ou dois passos. A amostra
+        # seguinte, se ainda na grade, só pode vetar um pico isolado.
+        transicao = perfil[:len(saidas) + 3]
+        antes, vale = transicao[:-3], transicao[2:-1]
+        volta = no_fundo(transicao[3:])
+        seguintes = perfil[4:]
+        volta[:len(seguintes)] &= seguintes >= limiar
+        depois = np.where(volta, transicao[3:], -np.inf)
         depois[:-1] = np.maximum(depois[:-1], depois[1:])
         suave = no_fundo(antes) & (np.minimum(antes, depois) - vale >= _GRADIENTE_MINIMO)
         # Delimite a nova queda desde a entrada, uma célula antes do vale.

@@ -139,6 +139,13 @@ class TestEvidencia(unittest.TestCase):
                 imagens = [curta] * 10 + [longa] * 10 + [curta] * 10
                 self.conferir_inconclusivo(*self.medir(imagens, RETO))
 
+    def test_volta_do_patamar_nao_confirma_fechamento_com_pico_na_ponta(self):
+        from cenas_docas import RETO, luz_com_pico_na_ponta
+
+        luz, pico = luz_com_pico_na_ponta(RETO)
+        imagens = [luz] * 10 + [pico] * 10 + [luz] * 10
+        self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
     def conferir_fechamento_continuo(self, quadros, resumo):
         self.assertEqual(resumo["estado_pts"]["fechada"], 90000)
         for quadro in quadros:

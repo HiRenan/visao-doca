@@ -131,7 +131,7 @@ Uma luz pode manter um tom intermediário por várias células. Se a saída cont
 
 Depois que a luz alcança o fundo, a entrada de outra junta pode ocupar dois passos. O ensaio atribui o primeiro passo à junta se a queda completa atingir 10 níveis e a volta ao fundo recuperar pelo menos 10 em até dois passos. Antes e depois da junta, o contraste precisa atingir o corte da coluna e diferir da referência em menos de 10 níveis. Um pico isolado que perde o contraste na amostra seguinte não comprova a volta.
 
-A busca por bordas começa no passo comum e alcança até 12 células de cada lado, a altura da região da base. Se a entrada começar na última célula da busca, o ensaio pode consultar mais uma para completar a queda e duas para conferir a volta. Só usa amostras da grade útil. A linha 96 pode encerrar uma diferença. Se a volta ao fundo só ocorre na linha 97, falta evidência para distinguir duas marcas de uma borda suavizada.
+A busca por bordas começa no passo comum e alcança até 12 células de cada lado, a altura da região da base. Se a entrada começar na última célula da busca, o ensaio pode consultar mais uma para completar a queda e duas para conferir a volta. Quando a amostra seguinte ainda está na grade útil, ela serve apenas para descartar um pico isolado. A linha 96 pode comprovar a volta sozinha no fim da grade. Se o fundo só reaparece na linha 97, falta evidência para distinguir duas marcas de uma borda suavizada.
 
 O ensaio aplica a tolerância espacial de uma célula uma vez em cada máscara, sempre a partir das bordas originais. Publica as medidas do painel usadas na decisão. A verificação adicional pode perder um fechamento verdadeiro se a compressão ou uma obstrução reduzir o apoio numa das três regiões.
 
@@ -157,6 +157,8 @@ Para conferir a transição suavizada, rode `python -B -m unittest discover -s t
 Para conferir a volta do patamar, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k volta_do_patamar -v`. Na sequência RGB 82 → 100 → 114 → 100, a primeira faixa contribui com 18 níveis. Os 14 seguintes pertencem ao risco, cuja saída revela de novo o fundo 100. No MP4 frontal, a soma de 19 e 15 níveis gerava 1 s de fechamento indevido, com confirmação em 1,5 s. Agora a porta fica inconclusiva nos 3 s, com `veiculo` nulo e sem confirmações.
 
 No controle com três marcas, o gradiente de 82 a 107 aparenta ter 25 níveis de contraste. A luz vizinha desce de 122 para 111 e só depois para 100. Mesmo com três células em 111 ou uma descida por 111, 110 e 109, o fundo visível em 100 deixa apenas 18 níveis de contraste. Prolongar a transição de duas para três células gerava 1 s de falso fechamento. No original, em CRF 18 e em CRF 30, a porta permanece inconclusiva pelos 3 s nas duas variações.
+
+No controle refletido, a entrada na linha 75 e o vale na 74 permitem uma volta até a linha 72. O pico de tom 111 nessa linha dá 29 níveis de contraste com o patamar de tom 82. Na linha 71, o contraste já caiu para 18. O ensaio descarta o pico mesmo que a luz suba de novo na linha 70.
 
 No controle positivo, a volta 74 → 84 → 94 → 100 recupera 26 níveis. Há sete células de fundo antes da junta de tom 86. Com o realce apenas no segundo central, a junta antes interrompia o fechamento por 1 s. Com junta e realce fixos, a perda chegava a 3 s. No original e em CRF 18, a porta agora permanece fechada nos 3 s, com início em zero, confirmação em 0,5 s e veículo nulo. Em CRF 30 o patamar pode perder a uniformidade e ainda há perda de fechamento.
 
