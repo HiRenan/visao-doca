@@ -1,6 +1,6 @@
 """Referências desenhadas em pixels do quadro original, sem chamar a análise."""
 
-from PIL import ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance
 
 from cenas_fluxo import FRENTE, INCLINADA, bloco, fundo
 from cenas_presencas import pessoa
@@ -28,11 +28,12 @@ def faixa(hz=10):
     return Faixa(30000, 36000, list(range(0, 75000, 30000 // hz)), 75000, (640, 360))
 
 
-def cena(caso, tempos, lado=None, alternar=False):
+def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0):
     base = fundo(INCLINADA if caso == "perspectiva" else FRENTE,
                  "livre" if caso == "direita" else "fechada")
     for pts in tempos.pts:
-        i = 10 * pts // tempos.escala
+        instante = 10 * pts // tempos.escala
+        i = instante - atraso
         imagem = base.copy()
         x = {"esquerda": 192, "direita": 448, "canto": 192}.get(caso, 304)
         y = 318 if i < 5 and caso not in ("sem aproximação", "paralela") else 288
@@ -73,11 +74,36 @@ def cena(caso, tempos, lado=None, alternar=False):
                 imagem = bloco(imagem, x+21, 243 if i == 12 else 227, 10, 10, 16)
             if caso == "obstrução":
                 imagem = bloco(imagem, 320, 207, 202, 104)
+        if oclusao:
+            inicio, fim, tom = oclusao
+            if inicio <= instante < fim:
+                imagem = Image.new("RGB", imagem.size, (tom,) * 3)
         yield imagem, pessoas
 
 
 def breve():
     return [im for im, _ in cena("base", faixa())], {"filtro": "setpts=PTS+12"}
+
+
+def lateral(caso):
+    """O pico persiste enquanto muda a altura fornecida ao detector simulado."""
+    base = fundo(FRENTE, "fechada")
+    imagens = []
+    for i in range(25):
+        im = base.copy()
+        desenhar(im, 448, 318 if i < 5 else 288)
+        d = ImageDraw.Draw(im)
+        if caso == "manchas":
+            if 11 <= i < 14:
+                rect = (464, 210, 496, 218) if i == 12 else (464, 192, 478, 200)
+                d.rectangle(rect, fill=(16,) * 3)
+        elif 12 <= i < 17:
+            d.rectangle((462, 198, 480, 208), fill=(16,) * 3)
+            if i >= 13 and (caso == "estático" or i < 16):
+                d.rectangle((476, 188, 500, 200), fill=(16,) * 3)
+                d.rectangle((476, 206, 492, 222), fill=(16,) * 3)
+        imagens.append(im)
+    return imagens, {"filtro": "setpts=PTS+12"}
 
 
 def silhueta(gesto=True):

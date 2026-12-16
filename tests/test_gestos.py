@@ -36,9 +36,9 @@ class TestSequencia(unittest.TestCase):
                 seq.amostrar(0, {"r": (Corpo((300, 320), 120), False)})
                 perto = Corpo((300, 288), 120)
                 seq.amostrar(505, {"r": (perto, True)})
-                curto = Alcance("base", (330, 225))
+                curto = Alcance("base", (330, 225), frozenset(range(8)))
                 seq.medir(859, {"r": curto})
-                seq.medir(936, {"r": Alcance("base", (345, 245))})
+                seq.medir(936, {"r": Alcance("base", (345, 245), frozenset(range(12)))})
                 if interrupcao == "perda":
                     seq.amostrar(1000, {})
                 if interrupcao == "oclusão":
@@ -77,6 +77,25 @@ class TestSequencia(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestImagens(unittest.TestCase):
+    def test_perda_entre_amostras_exige_nova_aproximacao_sem_cortar_visitas(self):
+        from cenas_gestos import faixa
+        from ensaio_gestos import medir
+
+        # Início e fim da perda, atraso da cena e revisões em décimos de segundo.
+        casos = [(2, 5, 0, []), (7, 8, 0, []), (7, 9, 0, []), (11, 12, 0, []),
+                 (14, 15, 0, []), (18, 20, 0, [(11, 14)]), (7, 9, 10, [(21, 24)])]
+        for hz in (10, 30):
+            f = faixa(hz)
+            controles = {a: medir("base", f, atraso=a)[0]["presencas"] for a in (0, 10)}
+            for inicio, fim, atraso, esperado in casos:
+                for tom in (0, 124, 255):
+                    corte = (inicio, fim, tom)
+                    with self.subTest(hz=hz, corte=corte, atraso=atraso):
+                        dados, _ = medir("base", f, oclusao=corte, atraso=atraso)
+                        self.assertEqual(dados["presencas"], controles[atraso])
+                        self.assertEqual([(o["inicio_s"] * 10, o["fim_s"] * 10)
+                                          for o in dados["ocorrencias"]], esperado)
+
     def test_nao_soma_extensoes_em_lados_opostos(self):
         from cenas_gestos import faixa
         from ensaio_gestos import medir

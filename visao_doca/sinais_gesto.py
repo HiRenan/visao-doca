@@ -3,7 +3,7 @@
 import numpy as np
 
 from .geometria import faixas
-from .gestos import Alcance
+from .gestos import Alcance, BLOCOS_MINIMOS, SEM_VISIBILIDADE
 from .sinais_doca import componentes, menor_borda
 
 
@@ -62,7 +62,9 @@ class Regiao:
             return None
         nomes = [nome for nome, m in self.faixas.items() if m[linhas[i], colunas[i]]]
         nomes = ["base" if nome == "base" else "lateral " + nome for nome in nomes]
-        return rastro, Alcance(" e ".join(nomes), (float(x[i]), float(y[i])))
+        # Índices na mesma grade local em todos os quadros da doca.
+        blocos = frozenset((linhas * self.x.shape[1] + colunas).tolist())
+        return rastro, Alcance(" e ".join(nomes), (float(x[i]), float(y[i])), blocos)
 
     def medir(self, rgb, corpos):
         if not corpos or not self.valida:
@@ -72,27 +74,32 @@ class Regiao:
         imagem = np.frombuffer(rgb, dtype=np.uint8).reshape(altura, largura, 3)
         r, g, b = imagem[self.recorte].astype(np.int16).transpose(2, 0, 1)
         luz = (r + g + b) // 3
-        if (((luz <= 4) | (luz >= 251)) & self.dentro).sum() > 0.20 * self.area:
+        # Um vão sem contraste também pode estar oculto em tons intermediários.
+        if (not self.area or np.ptp(luz[self.dentro]) < 24
+                or (((luz <= 4) | (luz >= 251)) & self.dentro).sum() > 0.20 * self.area):
             self.referencia = None
-            return None
+            return SEM_VISIBILIDADE
         if self.referencia is None:
             self.referencia = luz
             self.estavel = False
             return None
         mudou = (np.abs(luz - self.referencia) >= 24) & self.dentro
+        if mudou.sum() > 0.08 * self.area:
+            self.referencia = None
+            return SEM_VISIBILIDADE
         # Exija blocos de 2 × 2 para reduzir ruído de compressão.
         pares = mudou[:-1] & mudou[1:]
         blocos = pares[:, :-1] & pares[:, 1:]
-        if blocos.sum() < 4:
+        if blocos.sum() < BLOCOS_MINIMOS:
             self.referencia = luz
             self.estavel = True
             return {}
-        if not self.estavel or mudou.sum() > 0.08 * self.area:
+        if not self.estavel:
             self.referencia = None
             return None
         rotulos = componentes(blocos, diagonais=True)
         sinais = {}
-        for rotulo in np.flatnonzero(np.bincount(rotulos.ravel()) >= 4):
+        for rotulo in np.flatnonzero(np.bincount(rotulos.ravel()) >= BLOCOS_MINIMOS):
             if rotulo == 0:
                 continue
             leitura = self.localizar(*np.nonzero(rotulos == rotulo), corpos)

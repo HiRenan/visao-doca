@@ -57,7 +57,7 @@ def medir(caso, f=None, **opcoes):
     recorte = [0.05, 0.05, 0.95, 0.95] if caso == "perspectiva" else None
     t = Transformacao.criar(f.quadro, [0, 0, 1, 1], recorte)
     alvos = set(amostrar(f, 2, 0, None).pts)
-    serie = [(p, pessoas) for p, (_, pessoas) in zip(f.pts, cena(caso, f)) if p in alvos]
+    serie = [(p, pessoas) for p, (_, pessoas) in zip(f.pts, cena(caso, f, **opcoes)) if p in alvos]
     pontos, amostras = {}, {}
     with TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "caixas.jsonl"

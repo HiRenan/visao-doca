@@ -8,6 +8,10 @@ from typing import NamedTuple
 from .intervalos import INTERVALO_MAXIMO
 
 
+SEM_VISIBILIDADE = object()
+BLOCOS_MINIMOS = 4
+
+
 class Corpo(NamedTuple):
     pe: tuple[float, float]
     altura: float
@@ -20,6 +24,7 @@ class Corpo(NamedTuple):
 class Alcance(NamedTuple):
     regiao: str
     ponta: tuple[float, float]
+    blocos: frozenset[int]
 
 
 class Episodio(NamedTuple):
@@ -58,8 +63,9 @@ class Gesto:
     ultimo: Alcance
 
     def acompanhar(self, agora):
-        # Uma troca de lado pode preservar o raio apesar do salto da ponta.
-        if dist(self.ultimo.ponta, agora.ponta) > 0.30 * self.corpo.altura:
+        # Pontas próximas ainda podem pertencer a duas mudanças disjuntas.
+        if (dist(self.ultimo.ponta, agora.ponta) > 0.30 * self.corpo.altura
+                or len(self.ultimo.blocos & agora.blocos) < BLOCOS_MINIMOS):
             return False
         self.ultimo = agora
         if self.corpo.raio(agora.ponta) > self.corpo.raio(self.maior.ponta):
@@ -94,8 +100,17 @@ class Sequencia:
         self.historico = historico
         self.ativos = {r: g for r, g in self.ativos.items() if r in historico}
 
+    def corpos(self):
+        """Escolha a ponta com a mesma posição e escala usadas para medir o recuo."""
+        return {r: self.ativos[r].corpo if r in self.ativos else serie[-1][1]
+                for r, serie in self.historico.items()}
+
     def medir(self, pts, sinais):
-        # None é perda de evidência. Uma região livre mostra o retorno à referência.
+        if sinais is SEM_VISIBILIDADE:
+            # A perda pode cair inteira entre duas amostras de pessoa.
+            self.amostrar(pts, {})
+            return
+        # Adquirir uma referência interrompe o alcance, mas preserva a aproximação.
         if sinais is None:
             self.ativos.clear()
             return
@@ -133,15 +148,11 @@ def projetar(t, amostra):
 def observar(faixa, t, amostras, quadros, regiao, sequencia):
     """Use os RGB a caminho do fluxo, inclusive quando a porta está fechada."""
     maximo = int(faixa.escala * INTERVALO_MAXIMO)
-    corpos = {}
     for i, (pts, rgb) in enumerate(quadros):
         fim = faixa.pts[i + 1] if i + 1 < len(faixa.pts) else faixa.duracao
         if fim - pts > maximo:
             sequencia.amostrar(pts, {})
-            corpos = {}
         elif pts in amostras:
-            pessoas = projetar(t, amostras[pts])
-            sequencia.amostrar(pts, pessoas)
-            corpos = {r: c for r, (c, _) in pessoas.items()}
-        sequencia.medir(pts, regiao.medir(rgb, corpos))
+            sequencia.amostrar(pts, projetar(t, amostras[pts]))
+        sequencia.medir(pts, regiao.medir(rgb, sequencia.corpos()))
         yield pts, rgb
