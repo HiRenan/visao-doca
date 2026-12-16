@@ -1,3 +1,4 @@
+from fractions import Fraction
 from importlib.util import find_spec
 import unittest
 
@@ -81,6 +82,83 @@ class TestFluxo(unittest.TestCase):
                 linha = ensaio([self.base] * 3 + serie + [self.base] * 3, self.doca)
                 self.assertEqual({t["fluxo"] for t in linha}, {"sem_transferencia"})
 
+    def medir_com_visita(self, trecho):
+        from test_avisos import movimento, visita
+
+        # A mesma visita de 31 s a 5 Hz, independente dos movimentos no vão.
+        faixa = Faixa(1000, 0, list(range(0, 31000, 200)), 31000, self.base.size)
+        margem = [self.base] * ((len(faixa.pts) - len(trecho)) // 2)
+        linha = ensaio(margem + trecho + margem, self.doca, faixa=faixa)
+        pessoa = visita(0, 31, limite_inicio="arquivo", limite_fim="arquivo",
+                        movimento=[movimento(0, 30.8), movimento(30.8, 31, "inconclusivo")])
+        medidas = avisos.medir("A", 31, linha, [pessoa], escala_pts=faixa.escala)
+        self.assertEqual(medidas.resumo["ocupacao_s"], 31)
+        return linha, medidas
+
+    def conferir_espera_continua(self, trecho):
+        linha, medidas = self.medir_com_visita(trecho)
+        self.assertEqual({t["fluxo"] for t in linha}, {"sem_transferencia"})
+        self.assertEqual(medidas.resumo["espera_s"], 31)
+        self.assertCountEqual([(a["tipo"], a["confirmacao_s"]) for a in avisos.decidir(medidas)],
+                              [("permanencia", 20), ("espera_doca", 30)])
+
+    def test_travessia_simultanea_a_dois_movimentos_laterais(self):
+        from cenas_fluxo import bloco
+
+        carga, laterais, juntos, deslocada = [], [], [], []
+        for i, y in enumerate(range(222, 283, 6)):
+            x = 240 + 8 * i
+            topo = bloco(self.base, x, 222, 26, 44, 103)
+            lateral = bloco(topo, x, 282, 20, 28, 103)
+            laterais.append(lateral)
+            carga.append(bloco(self.base, 380, y, 40, 18))
+            juntos.append(bloco(lateral, 380, y, 40, 18))
+            deslocada.append(bloco(lateral, 382, y, 40, 18))
+        self.conferir_espera_continua(laterais)
+        for nome, trecho in (("carga", carga), ("juntos", juntos), ("volta", deslocada[::-1])):
+            with self.subTest(cena=nome):
+                linha, medidas = self.medir_com_visita(trecho)
+                self.assertEqual(intervalos(linha, "transferencia"), [(14400, 16600)])
+                self.assertEqual(medidas.resumo["espera_s"], Fraction("28.8"))
+                self.assertEqual(avisos.decidir(medidas), [])
+
+    def test_perda_da_separacao_entre_regioes_interrompe_desde_a_duvida(self):
+        from cenas_fluxo import bloco, travessia
+
+        carga = travessia(self.base)
+        # A circulação lateral entra nas colunas da carga no fim do percurso.
+        juntos = [bloco(im, 200 + i * 10, 222, 26, 44) for i, im in enumerate(carga)]
+        linha, medidas = self.medir_com_visita(juntos)
+        self.assertEqual(intervalos(linha, "ambiguo"), [(14400, 16600)])
+        self.assertEqual(avisos.decidir(medidas), [])
+
+    def test_paralelo_fragmentado_so_preserva_espera_com_a_base_livre(self):
+        from cenas_fluxo import bloco
+
+        livres, sobre_a_base = [], []
+        for i, y in enumerate(range(222, 283, 6)):
+            x = 200 + i * 8
+            topo = bloco(self.base, x, 222, 26, 44)
+            livres.append(bloco(topo, x + 140, 282, 20, 28))
+            # Nas mesmas colunas, o centro conjunto fica à mesma altura.
+            baixo = bloco(topo, x, 282, 20, 28)
+            sobre_a_base.append(bloco(baixo, x, y, 12, 10))
+        self.conferir_espera_continua(livres)
+        linha, medidas = self.medir_com_visita(sobre_a_base)
+        self.assertEqual(intervalos(linha, "ambiguo"), [(14400, 16600)])
+        self.assertEqual(avisos.decidir(medidas), [])
+
+    def test_pausa_fora_da_soleira_preserva_os_dois_avisos(self):
+        from cenas_fluxo import bloco, paralelo
+
+        passagem = paralelo(self.base)[4:11]
+        gesto = [bloco(self.base, 290, y, 10, 6) for y in range(222, 247, 4)]
+        perto = [bloco(self.base, 290, y, 10, 6) for y in range(223, 248, 4)]
+        self.conferir_espera_continua(passagem)
+        for nome, trecho in (("pausa", passagem), ("gesto", gesto), ("perto", perto)):
+            with self.subTest(cena=nome):
+                self.conferir_espera_continua(trecho[:3] + [trecho[3]] * 3 + trecho[4:])
+
     def test_veiculo_parado_com_base_visivel_nao_e_transferencia(self):
         from cenas_fluxo import fundo
 
@@ -127,6 +205,14 @@ class TestFluxo(unittest.TestCase):
         self.assertEqual(intervalos(linha, "transferencia"), [])
         self.assertEqual(intervalos(linha, "nao_observavel"), [(800, 2000)])
         self.assertEqual(intervalos(linha, "ambiguo"), [(300, 800), (2000, 2500)])
+
+    def test_parada_na_soleira_interrompe_mesmo_com_o_resto_da_base_visivel(self):
+        from cenas_fluxo import bloco
+
+        p = [bloco(self.base, x, 252, 26, 18) for x in range(240, 401, 25)]
+        linha, medidas = self.medir_com_visita(p[:3] + [p[3]] * 3 + p[4:])
+        self.assertEqual(intervalos(linha, "ambiguo"), [(15200, 15800)])
+        self.assertEqual(avisos.decidir(medidas), [])
 
     def test_movimento_paralelo_que_encobre_o_vao_corta_a_espera(self):
         from cenas_fluxo import bloco

@@ -2,13 +2,12 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import groupby
 from math import hypot
 from typing import NamedTuple
 
 import numpy as np
 
-from .intervalos import INTERVALO_MAXIMO
+from .intervalos import INTERVALO_MAXIMO, sequencias
 from .operacao import conferir_cobertura
 from .video import Faixa
 
@@ -35,7 +34,21 @@ class Mancha:
     altura: int
     preenchimento: float
     fragmentada: bool
+    toca_base: bool
     encobre_base: bool
+
+
+def mancha(mudou, colunas, apoio):
+    regiao = mudou[:, colunas]
+    linhas = np.flatnonzero(regiao.any(axis=1))
+    largura = int(colunas[-1] - colunas[0]) + 1
+    altura = int(linhas[-1] - linhas[0]) + 1
+    return Mancha(
+        float(colunas[0] + largura / 2), float(linhas[0] + altura / 2 - 16),
+        largura, altura, np.count_nonzero(regiao) / (largura * altura),
+        fragmentada=(np.diff(linhas) > 2).any(), toca_base=regiao[15:17].any(),
+        encobre_base=apoio < 0.9,
+    )
 
 
 class FaixaBase:
@@ -85,16 +98,16 @@ class FaixaBase:
         mudou[1:, :-1] |= blocos
         mudou[:-1, 1:] |= blocos
         mudou[1:, 1:] |= blocos
-        y, x = np.nonzero(mudou)
-        if len(x) < 6:
+        pontos = np.count_nonzero(mudou)
+        if pontos < 6:
             return LIVRE if apoio >= 0.9 else OCULTO
-        largura, altura = int(np.ptp(x)) + 1, int(np.ptp(y)) + 1
-        if len(x) > mudou.size * 0.35:
+        if pontos > mudou.size * 0.35:
             return OCULTO
-        # Duas colunas ou linhas vazias separam trajetórias candidatas.
-        separada = any((np.diff(np.flatnonzero(mudou.any(axis=eixo))) > 2).any() for eixo in (0, 1))
-        return Mancha(float(x.min() + largura / 2), float(y.min() + altura / 2 - 16),
-                      largura, altura, len(x) / (largura * altura), separada, apoio < 0.9)
+        # Duas colunas vazias separam movimentos. O centro da caixa conjunta
+        # pode andar em paralelo mesmo quando uma das regiões cruza a base.
+        colunas = np.flatnonzero(mudou.any(axis=0))
+        cortes = np.flatnonzero(np.diff(colunas) > 2) + 1
+        return [mancha(mudou, parte, apoio) for parte in np.split(colunas, cortes)]
 
 
 def classificar(manchas, grade):
@@ -109,13 +122,15 @@ def classificar(manchas, grade):
     if max(ys) - min(ys) <= 4 and abs(xs[-1] - xs[0]) >= 8:
         if encoberta:
             return OCULTO
+        if any(m.fragmentada for m in manchas) and any(m.toca_base for m in manchas):
+            return DUVIDA
         return Leitura("sem_transferencia", "Deslocamento paralelo à base visível.")
     if len(manchas) < 4 or not (min(ys[0], ys[-1]) <= -5 and max(ys[0], ys[-1]) >= 5):
         return DUVIDA
     if not all(9 <= m.largura <= 35 and m.preenchimento >= 0.45 and not m.fragmentada
                for m in manchas):
         return DUVIDA
-    if not any(abs(m.y) <= m.altura / 2 and m.altura >= 4 for m in manchas):
+    if not any(m.toca_base and m.altura >= 4 for m in manchas):
         return DUVIDA
 
     dx, dy = np.diff(xs), np.diff(ys)
@@ -171,40 +186,70 @@ def observar(faixa, grade, quadros, estados):
     return leituras
 
 
-def separar_paradas(leituras, faixa):
+def isolar_percurso(quadros, grade):
+    """Acompanhe as regiões da esquerda para a direita enquanto estiverem separadas."""
+    if any(len(q) != len(quadros[0]) for q in quadros):
+        return DUVIDA
+    percursos = list(zip(*quadros))
+    if len(percursos) == 1:
+        return percursos[0]
+    # O apoio é global. Só uma região com mudança nas linhas centrais pode
+    # explicar a passagem, mesmo que ela própria reduza esse apoio.
+    na_base = [p for p in percursos if any(m.toca_base for m in p)]
+    if len(na_base) == 1:
+        return na_base[0]
+    if not na_base and all(classificar(p, grade).fluxo == "sem_transferencia" for p in percursos):
+        return Leitura("sem_transferencia", "Movimentos separados fora da soleira visível.")
+    return DUVIDA
+
+
+def separar_paradas(manchas, pts, escala, grade):
     # Uma região imóvel sobre a base pode esconder outra passagem. Não a
     # incorpore à travessia só porque o deslocamento recomeçou do outro lado.
+    leituras = list(manchas)
+    percurso_livre = None
     inicio = 0
-    while inicio < len(leituras):
-        ponto = leituras[inicio]
+    while inicio < len(manchas):
+        ponto = manchas[inicio]
         fim = inicio + 1
-        if isinstance(ponto, Mancha):
-            while fim < len(leituras) and isinstance(leituras[fim], Mancha):
-                outro = leituras[fim]
-                if abs(outro.x - ponto.x) > 0.5 or abs(outro.y - ponto.y) > 0.5:
-                    break
-                fim += 1
-            if faixa.pts[fim - 1] - faixa.pts[inicio] >= faixa.escala * PARADA_S:
-                oculta = any(m.encobre_base for m in leituras[inicio:fim])
+        while fim < len(manchas):
+            outro = manchas[fim]
+            if abs(outro.x - ponto.x) > 0.5 or abs(outro.y - ponto.y) > 0.5:
+                break
+            fim += 1
+        if pts[fim - 1] - pts[inicio] >= escala * PARADA_S:
+            if percurso_livre is None:
+                percurso_livre = classificar(manchas, grade).fluxo == "sem_transferencia"
+            parada = manchas[inicio:fim]
+            oculta = any(m.encobre_base for m in parada)
+            if oculta or not percurso_livre or any(m.toca_base for m in parada):
                 leituras[inicio:fim] = [OCULTO if oculta else DUVIDA] * (fim - inicio)
         inicio = fim
+    return leituras
 
 
 def estimar(faixa: Faixa, transformacao, doca, quadros, estados):
     """Receba todos os pares (PTS relativo, RGB) nas dimensões da transformação."""
+    def definida(item):
+        return item if isinstance(item, Leitura) else None
+
     grade = FaixaBase(doca, transformacao)
     leituras = observar(faixa, grade, quadros, estados)
-    separar_paradas(leituras, faixa)
+    for a, b, leitura in sequencias(leituras, 0, len(leituras), definida):
+        if leitura is not None:
+            continue
+        percurso = isolar_percurso(leituras[a:b], grade)
+        if isinstance(percurso, Leitura):
+            leituras[a:b] = [percurso] * (b - a)
+        else:
+            leituras[a:b] = separar_paradas(percurso, faixa.pts[a:b], faixa.escala, grade)
     tempos = faixa.pts + [faixa.duracao]
     intervalos = []
-    inicio = 0
-    for chave, grupo in groupby(leituras, key=lambda item: None if isinstance(item, Mancha) else item):
-        itens = list(grupo)
-        fim = inicio + len(itens)
-        leitura = chave if chave is not None else classificar(itens, grade)
+    for inicio, fim, leitura in sequencias(leituras, 0, len(leituras), definida):
+        if leitura is None:
+            leitura = classificar(leituras[inicio:fim], grade)
         intervalos.append({
             "inicio_pts": tempos[inicio], "fim_pts": tempos[fim], "fluxo": leitura.fluxo,
             "sinais": [leitura.motivo],
         })
-        inicio = fim
     return intervalos
