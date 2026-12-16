@@ -42,3 +42,21 @@ def paralelo(imagem):
                          fill=(103,) * 3)
         quadros.append(quadro)
     return quadros
+
+
+def espera():
+    base = fundo()
+    # A circulação central mantém as arestas laterais da abertura expostas.
+    return [base] * 74 + paralelo(base)[4:11] + [base] * 74, {"taxa": 5}
+
+
+def obstrucao():
+    base = fundo()
+    return [base] * 10 + [bloco(base, 320, 252, 270, 90)] * 6 + [base] * 10, {}
+
+
+def ida_e_volta():
+    base = fundo()
+    imagens = ([base] * 12 + travessia(base) + [base] * 5 + travessia(base, True)
+               + [base] * 9 + [fundo(tipo="fechada")] * 8)
+    return imagens, {"filtro": r"setpts=PTS+12+gte(N\,8)"}

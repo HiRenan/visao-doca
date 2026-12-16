@@ -11,20 +11,23 @@ FERRAMENTAS = ("ffmpeg", "ffprobe")
 LIMITE_SEGUNDOS = 5
 AJUDA = """Uso
   python -m visao_doca verificar         Verifica as versões de FFmpeg e FFprobe no PATH.
-  python -m visao_doca processar --help  Explica como gerar um vídeo com relógio e o JSON.
+  python -m visao_doca processar --help  Explica como gerar o vídeo e o JSON sincronizados.
   python -m visao_doca projetar --help   Confere os contornos da calibração em PNG.
   python -m visao_doca observar --help   Observa pessoas localmente com YOLOX-S em CPU.
   python -m visao_doca --help            Exibe esta ajuda (também aceita -h)."""
 
 AJUDA_PROCESSAR = """Uso
   python -m visao_doca processar ENTRADA --camera ID --config ARQUIVO --saida PASTA
+    [--modelo PESO.onnx]
 
   ENTRADA     Arquivo MP4 local com vídeo H.264 ou HEVC.
   --camera    Identificador da câmera na configuração.
   --config    JSON local em UTF-8, por exemplo {"cameras":{"cam-1":["d1","d2"]}}.
   --saida     Pasta nova para video.mp4 e resultado.json em um diretório existente.
+  --modelo    Ativa a análise com YOLOX-S local verificado por SHA-256.
+              Requer calibração em --config, NumPy, ONNX Runtime e Pillow.
 
-A cópia em CPU tem relógio e não tem áudio. Este comando não faz análise visual."""
+A cópia em CPU tem relógio e não tem áudio. Sem --modelo, não há análise visual."""
 
 AJUDA_PROJETAR = """Uso
   python -m visao_doca projetar ENTRADA --camera ID --config ARQUIVO --saida NOVO.png
@@ -97,6 +100,7 @@ def comando_processar(argumentos: list[str]) -> int:
     parser.add_argument("--camera", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--saida", required=True)
+    parser.add_argument("--modelo")
     try:
         opcoes = parser.parse_args(argumentos)
     except argparse.ArgumentError:
@@ -104,11 +108,13 @@ def comando_processar(argumentos: list[str]) -> int:
         return 2
 
     try:
-        video_id = processar(opcoes.entrada, opcoes.camera, opcoes.config, opcoes.saida)
+        video_id = processar(opcoes.entrada, opcoes.camera, opcoes.config, opcoes.saida,
+                             modelo=opcoes.modelo)
     except ErroProcessamento as erro:
         print(f"Erro ao processar o vídeo. {erro}", file=sys.stderr)
         return 1
-    print(f"Vídeo e JSON gerados sem análise visual. Identificador {video_id}.")
+    modo = "sem" if opcoes.modelo is None else "com"
+    print(f"Vídeo e JSON gerados {modo} análise visual. Identificador {video_id}.")
     return 0
 
 
