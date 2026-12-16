@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from . import ErroProcessamento
-from .video import gerar_video
+from .video import gerar_video, inspecionar
 
 
 def caminho_local(valor: str) -> Path:
@@ -99,10 +99,16 @@ def resultado(video_id: str, docas: list[str], duracao: float) -> dict:
     }
 
 
-def processar(entrada: str, camera: str, config: str, saida: str) -> str:
+def processar(entrada: str, camera: str, config: str, saida: str, *, modelo: str | None = None) -> str:
     origem = caminho_local(entrada)
     destino = caminho_local(saida)
-    docas = ler_docas(caminho_local(config), camera)
+    arquivo = caminho_local(config)
+    if modelo is None:
+        docas = ler_docas(arquivo, camera)
+    else:
+        from .geometria import calibracao
+
+        vista = calibracao(ler_config(arquivo), camera)
     if not origem.is_file():
         raise ErroProcessamento("Arquivo de entrada indisponível. Confira o caminho e as permissões.")
     if os.path.lexists(destino):
@@ -115,15 +121,28 @@ def processar(entrada: str, camera: str, config: str, saida: str) -> str:
         with TemporaryDirectory(prefix=".visao-doca-", dir=destino.parent) as pasta:
             par = Path(pasta) / "par"
             par.mkdir()
-            duracao = gerar_video(origem, par / "video.mp4", video_id)
-            dados = resultado(video_id, docas, duracao)
+            video = par / "video.mp4"
+            if modelo is None:
+                duracao = gerar_video(origem, video, video_id)
+                dados = resultado(video_id, docas, duracao)
+            else:
+                from .analise import analisar
+                from .anotacao import gravar
+
+                faixa = inspecionar(origem)
+                dados, posicoes = analisar(origem, camera, modelo, Path(pasta), faixa, vista, video_id)
+                gravar(origem, video, faixa, vista, dados, posicoes)
             (par / "resultado.json").write_text(
-                json.dumps(dados, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+                json.dumps(dados, ensure_ascii=False, indent=2, allow_nan=False, default=float) + "\n",
                 encoding="utf-8",
             )
             if os.path.lexists(destino):
                 raise ErroProcessamento("O destino já existe. Escolha uma nova pasta com --saida.")
             par.rename(destino)
+    except (ValueError, OverflowError):
+        raise ErroProcessamento(
+            "Falha ao conferir os dados e tempos da análise. Confira o MP4 e a calibração."
+        ) from None
     except OSError:
         raise ErroProcessamento(
             "Falha ao gravar os resultados. Confira o destino, as permissões e o espaço livre."

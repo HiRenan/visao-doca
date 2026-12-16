@@ -1,6 +1,6 @@
 # Regras de revisão de docas e presenças
 
-O ensaio em memória `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no futuro resultado e no vídeo marcado.
+O módulo `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando [`processar` com modelo](../README.md#processar-com-análise-visual) usa essas decisões no vídeo marcado e no [JSON](contrato-json.md). Sem o modelo, a cópia tem relógio e indica ausência de análise visual. A interação descrita aqui ainda depende de evidência fornecida para revisão.
 
 | O que revisar | Quando sinalizar |
 | --- | --- |

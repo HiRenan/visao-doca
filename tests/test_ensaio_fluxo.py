@@ -41,12 +41,10 @@ class TestEnsaioFluxo(unittest.TestCase):
             return ensaiar(entrada, FRENTE)
 
     def test_passagem_retomada_e_fechamento_com_pts_irregulares(self):
-        from cenas_fluxo import fundo, travessia
+        from cenas_fluxo import ida_e_volta
 
-        base = fundo()
-        imagens = ([base] * 12 + travessia(base) + [base] * 5 + travessia(base, True)
-                   + [base] * 9 + [fundo(tipo="fechada")] * 8)
-        faixa, linha, medidas = self.analisar(imagens, filtro=r"setpts=PTS+12+gte(N\,8)")
+        imagens, opcoes = ida_e_volta()
+        faixa, linha, medidas = self.analisar(imagens, **opcoes)
         self.assertEqual((faixa.inicio, faixa.duracao, faixa.escala), (36000, 171000, 30000))
         self.assertEqual([(t["inicio_s"], t["fim_s"]) for t in linha if t["fluxo"] == "transferencia"],
                          [(1.3, 2.4), (2.9, 4)])
@@ -56,11 +54,10 @@ class TestEnsaioFluxo(unittest.TestCase):
         self.assertEqual(avisos.decidir(medidas), [])
 
     def test_obstrucao_interrompe_sem_fechar_a_porta(self):
-        from cenas_fluxo import bloco, fundo
+        from cenas_fluxo import obstrucao
 
-        base = fundo()
-        imagens = [base] * 10 + [bloco(base, 320, 252, 270, 90)] * 6 + [base] * 10
-        _, linha, medidas = self.analisar(imagens)
+        imagens, opcoes = obstrucao()
+        _, linha, medidas = self.analisar(imagens, **opcoes)
         self.assertEqual([(t["inicio_s"], t["fim_s"]) for t in linha if t["fluxo"] == "nao_observavel"],
                          [(1, 1.6)])
         self.assertTrue(all(t["porta"] == "aberta" for t in linha))
@@ -68,12 +65,10 @@ class TestEnsaioFluxo(unittest.TestCase):
         self.assertEqual(avisos.decidir(medidas, espera_doca_s=1.5), [])
 
     def test_espera_de_31_s_com_trafego_paralelo_na_parte_visivel(self):
-        from cenas_fluxo import fundo, paralelo
+        from cenas_fluxo import espera
 
-        base = fundo()
-        # A circulação central mantém as arestas laterais da abertura expostas.
-        imagens = [base] * 74 + paralelo(base)[4:11] + [base] * 74
-        _, linha, medidas = self.analisar(imagens, taxa=5)
+        imagens, opcoes = espera()
+        _, linha, medidas = self.analisar(imagens, **opcoes)
         self.assertEqual({t["fluxo"] for t in linha}, {"sem_transferencia"})
         self.assertEqual(medidas.resumo["espera_s"], 31)
         aviso, = avisos.decidir(medidas)
