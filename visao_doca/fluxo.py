@@ -23,6 +23,7 @@ SEM_FUNDO = Leitura("nao_observavel", "Falta uma referência estável com a base
 LACUNA = Leitura("nao_observavel", "Lacuna de imagens ou de abertura observável.")
 DUVIDA = Leitura("ambiguo", "O deslocamento na faixa não sustenta uma travessia coerente.")
 PARADA_S = Fraction(1, 4)
+PASSO_LATERAL_MAXIMO = 8
 
 
 @dataclass(frozen=True)
@@ -110,16 +111,20 @@ class FaixaBase:
         return [mancha(mudou, parte, apoio) for parte in np.split(colunas, cortes)]
 
 
+def paralelo(manchas):
+    return (abs(manchas[-1].x - manchas[0].x) >= 8
+            and max(m.y for m in manchas) - min(m.y for m in manchas) <= 4)
+
+
 def classificar(manchas, grade):
     """Avalie o percurso inteiro. Uma trajetória duvidosa já interrompe no primeiro sinal."""
     encoberta = any(m.encobre_base for m in manchas)
-    xs = [m.x for m in manchas]
     ys = [m.y for m in manchas]
     if all(m.largura <= 5 and m.altura <= 5 for m in manchas) and not encoberta:
         if min(ys) <= -5 and max(ys) >= 5:
             return DUVIDA
         return Leitura("sem_transferencia", "Movimento pontual com a base visível.")
-    if max(ys) - min(ys) <= 4 and abs(xs[-1] - xs[0]) >= 8:
+    if paralelo(manchas):
         if encoberta:
             return OCULTO
         if any(m.fragmentada for m in manchas) and any(m.toca_base for m in manchas):
@@ -133,8 +138,10 @@ def classificar(manchas, grade):
     if not any(m.toca_base and m.altura >= 4 for m in manchas):
         return DUVIDA
 
+    xs = [m.x for m in manchas]
     dx, dy = np.diff(xs), np.diff(ys)
-    if (np.abs(dx) > 8).any() or (np.abs(dy) > 9).any() or (dy * np.sign(ys[-1] - ys[0]) < -1).any():
+    if ((np.abs(dx) > PASSO_LATERAL_MAXIMO).any() or (np.abs(dy) > 9).any()
+            or (dy * np.sign(ys[-1] - ys[0]) < -1).any()):
         return DUVIDA
     # Compare na escala da imagem, inclusive quando a base é inclinada.
     x = (xs[-1] - xs[0]) * grade.largura
@@ -186,9 +193,40 @@ def observar(faixa, grade, quadros, estados):
     return leituras
 
 
+def paralelos_defasados(quadros):
+    """Exija um percurso paralelo independente para cada região fora da soleira."""
+    percursos = []
+    anteriores = {}
+    for quadro in quadros:
+        atuais = {}
+        usadas = set()
+        for m in quadro:
+            if m.toca_base or m.encobre_base or m.fragmentada:
+                return False
+            proximas = [a for a in anteriores if abs(a.x - m.x) <= PASSO_LATERAL_MAXIMO]
+            if proximas:
+                # Tanto a fusão quanto a divisão deixam o vínculo incerto.
+                if len(proximas) > 1:
+                    return False
+                anterior, = proximas
+                if anterior in usadas or anterior.y * m.y <= 0:
+                    return False
+                usadas.add(anterior)
+                percurso = anteriores[anterior]
+            else:
+                percurso = []
+                percursos.append(percurso)
+            percurso.append(m)
+            atuais[m] = percurso
+        anteriores = atuais
+    return all(paralelo(p) for p in percursos)
+
+
 def isolar_percurso(quadros, grade):
     """Acompanhe as regiões da esquerda para a direita enquanto estiverem separadas."""
     if any(len(q) != len(quadros[0]) for q in quadros):
+        if paralelos_defasados(quadros):
+            return Leitura("sem_transferencia", "Percursos paralelos separados fora da soleira visível.")
         return DUVIDA
     percursos = list(zip(*quadros))
     if len(percursos) == 1:

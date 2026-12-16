@@ -99,8 +99,65 @@ class TestFluxo(unittest.TestCase):
         linha, medidas = self.medir_com_visita(trecho)
         self.assertEqual({t["fluxo"] for t in linha}, {"sem_transferencia"})
         self.assertEqual(medidas.resumo["espera_s"], 31)
-        self.assertCountEqual([(a["tipo"], a["confirmacao_s"]) for a in avisos.decidir(medidas)],
-                              [("permanencia", 20), ("espera_doca", 30)])
+        self.assertCountEqual([
+            (a["tipo"], a["inicio_s"], a["confirmacao_s"], a["fim_s"])
+            for a in avisos.decidir(medidas)
+        ], [("permanencia", 0, 20, Fraction("30.8")), ("espera_doca", 0, 30, 31)])
+
+    def test_paralelos_com_entrada_e_saida_defasadas_preservam_a_espera(self):
+        from cenas_fluxo import bloco
+
+        entrada, pausa = [], []
+        for i, j in enumerate([0, 1, 2, 3, 4, 4, 4, 5, 6, 7, 8]):
+            x = 240 + 8 * i
+            um = bloco(self.base, x, 282, 20, 28, 103)
+            entrada.append(bloco(um, x + 140, 282, 20, 28, 103) if i else um)
+            # O da esquerda entra depois. Só o da direita faz uma pausa.
+            outro = bloco(self.base, 380 + 8 * j, 282, 20, 28, 103)
+            pausa.append(bloco(outro, x, 282, 20, 28, 103) if i >= 3 else outro)
+        for nome, trecho in (("entrada", entrada), ("saída", entrada[::-1]), ("pausa", pausa)):
+            with self.subTest(cena=nome):
+                self.conferir_espera_continua(trecho)
+
+    def conferir_defasagem_ambigua(self, trecho):
+        linha, medidas = self.medir_com_visita(trecho)
+        self.assertEqual(intervalos(linha, "ambiguo"), [(14400, 16600)])
+        self.assertEqual(medidas.resumo["espera_s"], Fraction("28.8"))
+        self.assertEqual(avisos.decidir(medidas), [])
+
+    def test_defasagem_nao_libera_travessia_contato_ou_salto_sobre_a_base(self):
+        from cenas_fluxo import bloco
+
+        carga, contato, salto = [], [], []
+        for i, y in enumerate(range(222, 283, 6)):
+            x = 240 + 8 * i
+            fundo = bloco(self.base, x, 282, 20, 28) if i else self.base
+            carga.append(bloco(fundo, 380, y, 40, 18))
+            contato.append(bloco(fundo, x + 140, 252, 24, 4))
+            # As bordas ficam fora da soleira, mas em lados opostos entre duas leituras.
+            salto.append(bloco(fundo, x + 140, 247 if i < 5 else 256, 24, 4))
+        for nome, trecho in (("ida", carga), ("volta", carga[::-1]),
+                             ("contato", contato), ("salto", salto)):
+            with self.subTest(cena=nome):
+                self.conferir_defasagem_ambigua(trecho)
+
+    def test_defasagem_exige_percursos_distinguiveis_e_sem_emenda(self):
+        from cenas_fluxo import bloco
+
+        curto, interrompido, proximos, fragmentado = [], [], [], []
+        for i in range(11):
+            x = 240 + 8 * i
+            um = bloco(self.base, x, 282, 20, 28)
+            dois = bloco(um, x + 140, 282, 20, 28)
+            curto.append(dois if i >= 8 else um)
+            interrompido.append(um if 4 <= i <= 6 else dois)
+            # Na entrada, as duas regiões podem dar continuidade à primeira.
+            proximos.append(bloco(um, 224 - 10 * i, 282, 20, 28) if i else um)
+            fragmentado.append(bloco(dois, x, 222, 26, 44) if i else um)
+        for nome, trecho in (("curto", curto), ("ausência", interrompido), ("divisão", proximos),
+                             ("fusão", proximos[::-1]), ("fragmentação", fragmentado)):
+            with self.subTest(cena=nome):
+                self.conferir_defasagem_ambigua(trecho)
 
     def test_travessia_simultanea_a_dois_movimentos_laterais(self):
         from cenas_fluxo import bloco
