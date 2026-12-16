@@ -21,7 +21,7 @@ def projetar(vao, tamanho, vertices):
     return [ponto(x, y) for x, y in vertices]
 
 
-def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
+def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50, *, deslocamento=0):
     imagem = Image.new("L", tamanho, fundo)
     desenho = ImageDraw.Draw(imagem)
 
@@ -48,7 +48,7 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
                 y = 13 + (i % 3) * 6
                 bloco(x, y, x + 10, 50, 93)
                 bloco(x + 2, y + 5, x + 6, y + 12, 197)
-        forma(191, (40, 51), (60, 51), (90, 100), (10, 100))
+        forma(191, (40 + deslocamento, 51), (60 + deslocamento, 51), (90, 100), (10, 100))
         if tipo == "passagem":
             forma(62, (27, 39), (42, 39), (47, 96), (19, 96))
             bloco(30, 25, 40, 41, 87)
@@ -62,10 +62,11 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
         bloco(13, 12, 87, 88, 55)
         bloco(16, 16, 84, 85, 112)
         if tipo != "moldura":
-            bloco(35, 30, 65, 53, 73)
-            forma(179, (35, 53), (65, 53), (84, 85), (16, 85))
+            x0, x1 = 35 + deslocamento, 65 + deslocamento
+            bloco(x0, 30, x1, 53, 73)
+            forma(179, (x0, 53), (x1, 53), (84, 85), (16, 85))
         if tipo == "corredor":
-            forma(179, (35, 53), (65, 53), (93, 100), (7, 100))
+            forma(179, (x0, 53), (x1, 53), (93, 100), (7, 100))
             bloco(0, 86, 100, 100, 179)
         if tipo == "soleira coberta":
             bloco(0, 84, 100, 100, 150)

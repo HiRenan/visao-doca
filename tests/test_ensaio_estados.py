@@ -55,7 +55,7 @@ requer_video = unittest.skipUnless(
 class TestEvidencia(unittest.TestCase):
     VAO = [[0, 0], [1, 0], [1, 1], [0, 1]]
 
-    def medir(self, imagens, vao=None):
+    def medir(self, imagens, vao=None, *, taxa=10):
         from cenas_docas import gravar
 
         with tempfile.TemporaryDirectory() as pasta:
@@ -67,18 +67,41 @@ class TestEvidencia(unittest.TestCase):
             vista["area_util"] = [0, 0, 1, 1]
             vista["docas"]["d1"]["vao"] = vao or self.VAO
             config.write_text(json.dumps(dados), encoding="utf-8")
-            gravar(entrada, imagens)
+            gravar(entrada, imagens, taxa=taxa)
             resposta = executar(entrada, "--camera", "cam-1", "--config", config, "--saida", saida)
             self.assertEqual(resposta.returncode, 0, resposta.stderr)
             meta, *quadros, resumo = map(json.loads, saida.read_bytes().splitlines())
-        duracao = len(imagens) * 3000
+        passo = 30000 // taxa
+        duracao = len(imagens) * passo
         self.assertEqual(meta["metadados"]["duracao_pts"], duracao)
         self.assertEqual(meta["metadados"]["escala_pts"], 30000)
         self.assertEqual(meta["metadados"]["primeiro_pts"], 0)
         self.assertEqual([(q["pts"], q["pts_original"], q["tempo_s"]) for q in quadros],
-                         [(pts, pts, pts / 30000) for pts in range(0, duracao, 3000)])
+                         [(pts, pts, pts / 30000) for pts in range(0, duracao, passo)])
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"] for q in quadros], resumo
+
+    def test_perspectiva_deslocada_perde_e_recupera_uma_lateral(self):
+        from cenas_docas import INCLINADO, cena, pintar_faixa
+
+        livre = cena("livre", (640, 360), INCLINADO, deslocamento=-14)
+        oculto = livre.copy()
+        pintar_faixa(oculto, INCLINADO, 2, 50, 32, 97, 130)
+        for taxa in (10, 30):
+            with self.subTest(taxa=taxa):
+                imagens = [livre] * taxa + [oculto] * taxa + [livre] * taxa
+                quadros, resumo = self.medir(imagens, INCLINADO, taxa=taxa)
+                self.assertEqual([q["medidas"]["par_principal_valido"] for q in quadros],
+                                 [True] * taxa + [False] * taxa + [True] * taxa)
+                self.assertEqual([
+                    (t["inicio_pts"], t["fim_pts"], t["porta"], t["veiculo"],
+                     t["inicio_porta_pts"], t["confirmacao_porta_pts"], t["confirmacao_veiculo_pts"])
+                    for t in resumo["intervalos"]
+                ], [
+                    (0, 30000, "aberta", False, 0, 15000, 15000),
+                    (30000, 60000, "inconclusiva", None, None, None, None),
+                    (60000, 90000, "aberta", False, 60000, 75000, 75000),
+                ])
 
     def conferir_inconclusivo(self, quadros, resumo):
         duracao = len(quadros) * 3000

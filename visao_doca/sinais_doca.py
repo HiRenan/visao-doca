@@ -56,9 +56,8 @@ class Grade:
         horizontais_contorno = (dy >= limiar) & direcao_horizontal
         horizontais_painel = (dy >= limiar_borda(contraste_painel)) & direcao_horizontal
         verticais = (dx >= limiar) & (dx > 2 * dy)
-        inclinadas = (dx >= limiar) & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
         bordas = (dx >= limiar) | (dy >= limiar)
-        profundidade = obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0))
+        profundidade = medir_profundidade(luz, gx, gy, limiar, bordas)
         ha_profundidade = profundidade["par_principal_valido"] or "par_alternativo" in profundidade
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
@@ -453,6 +452,84 @@ def obliquas(bordas_esq, bordas_dir):
     elif externa_dir["x82"] - externa_esq["x82"] >= _SEPARACAO_MINIMA:
         medidas["par_alternativo"] = {"esquerda": externa_esq, "direita": externa_dir}
     return medidas
+
+
+def medir_profundidade(luz, gx, gy, limiar, bordas):
+    """Confira a direção em uma vizinhança maior se só uma reta teve apoio."""
+    dx = np.abs(gx)
+    fortes = dx >= limiar
+
+    def inclinadas(vertical):
+        dy = np.abs(vertical)
+        return fortes & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
+
+    locais = inclinadas(gy)
+    medidas = obliquas(locais & (gx * gy > 0), locais & (gx * gy < 0))
+    falta_esq = medidas["esquerda"]["apoio"] < _APOIO_MINIMO
+    falta_dir = medidas["direita"]["apoio"] < _APOIO_MINIMO
+    if falta_esq == falta_dir:
+        return medidas
+
+    # Em uma borda pouco inclinada há degraus com várias linhas na mesma
+    # coluna. Dobre a distância vertical sem misturar o exterior da grade.
+    longo = gy.copy()
+    longo[56:95] = (luz[58:97] - luz[54:93]) / 2
+    sentido = gx * longo < 0 if falta_dir else gx * longo > 0
+    candidatas = inclinadas(longo) & sentido
+    metade = slice(50, 97) if falta_dir else slice(3, 50)
+    if candidatas[56:83, metade].any(axis=1).mean() < _APOIO_MINIMO:
+        return medidas
+    reta, _ = obliqua(candidatas, direita=falta_dir)
+    if reta["apoio"] < _APOIO_MINIMO:
+        return medidas
+    lado = "direita" if falta_dir else "esquerda"
+    par = {**medidas, lado: reta}
+    if par["direita"]["x82"] - par["esquerda"]["x82"] < _SEPARACAO_MINIMA:
+        return medidas
+    if mesmo_piso(par, luz, gx, fortes, limiar, bordas):
+        par["par_principal_valido"] = True
+        return par
+    return medidas
+
+
+def mesmo_piso(par, luz, gx, fortes, limiar, bordas):
+    # As primeiras transições vistas do centro devem acompanhar as duas
+    # retas e delimitar a mesma superfície, sem outra borda entre elas.
+    y = _Y[:27]
+    e = 49 - fortes[y, 49::-1].argmax(axis=1)
+    d = 50 + fortes[y, 50:].argmax(axis=1)
+
+    def acompanha(x, linha):
+        previsto = linha["x82"] + (y - 82) * linha["inclinacao"]
+        return np.abs(x - previsto) <= 2
+
+    comuns = acompanha(e, par["esquerda"]) & acompanha(d, par["direita"])
+    comuns &= fortes[y, e] & fortes[y, d] & (gx[y, e] * gx[y, d] < 0)
+    # Se forem só faixas de tinta, o tom central volta logo após a marca.
+    # Exija o mesmo sentido de contraste na maioria de cada lado externo.
+    sinal = np.sign(gx[y, e])
+    contraste = (luz[y, 50, None] - luz[y, 3:97]) * sinal[:, None] >= limiar
+    x = np.arange(3, 97)
+    for fora in (x < e[:, None], x > d[:, None]):
+        comuns &= 2 * (contraste & fora).sum(axis=1) > fora.sum(axis=1)
+    if comuns.mean() < _APOIO_MINIMO:
+        return False
+
+    # Uma união apenas pela base não liga os lados na região observada.
+    contornos = componentes(bordas[:83], diagonais=True)
+    comuns &= contornos[y, e] == contornos[y, d]
+    grupos = contornos[y, e] * sinal
+    ids, contagens = np.unique(grupos[comuns], return_counts=True)
+    if contagens.max(initial=0) < len(y) * _APOIO_MINIMO:
+        return False
+
+    # A tolerância de duas células pode ajustar a reta mínima até a uma
+    # junta quase vertical. Confira a inclinação dos pontos observados
+    # por mínimos quadrados, usando só as linhas desse contorno e sinal.
+    comuns &= grupos == ids[contagens.argmax()]
+    altura = y[comuns] - y[comuns].mean()
+    minimo = _INCLINACAO.min() * (altura @ altura)
+    return min(altura @ -e[comuns], altura @ d[comuns]) >= minimo
 
 
 def apoio_com_tolerancia(bordas):

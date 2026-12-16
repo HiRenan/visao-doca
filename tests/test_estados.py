@@ -548,6 +548,73 @@ class TestSinais(unittest.TestCase):
         self.assertEqual(leitura[:2], ("inconclusiva", None))
         self.assertFalse(medidas["painel"]["base_continua"])
 
+    def test_perspectiva_deslocada_exige_apoio_em_cada_lateral(self):
+        from cenas_docas import INCLINADO, RETO, cena
+
+        for tipo, distancia in (("livre", 14), ("veiculo", 9), ("duvida", 14), ("soleira coberta", 9)):
+            for vao, dx in product((RETO, INCLINADO), (-distancia, distancia)):
+                with self.subTest(tipo=tipo, vao=vao, dx=dx):
+                    imagem = cena(tipo, (640, 360), vao, deslocamento=dx)
+                    leitura, m = analisar(imagem, vao)
+                    self.assertEqual(leitura[:2], CONTROLES[tipo])
+                    self.assertTrue(m["par_principal_valido"])
+                    self.assertGreaterEqual(m["direita"]["x82"] - m["esquerda"]["x82"], 40)
+                    for lado in ("esquerda", "direita"):
+                        self.assertGreaterEqual(m[lado]["apoio"], 22 / 27)
+                        if tipo == "livre":
+                            self.assertGreaterEqual(m[lado]["apoio_base"], 0.75)
+
+    def test_perspectiva_deslocada_nao_une_marcas_ou_objetos(self):
+        from PIL import ImageDraw
+        from cenas_docas import INCLINADO, RETO, cena, pintar_faixa, projetar
+
+        for vao in (RETO, INCLINADO):
+            def faixa(imagem, topo, base):
+                pontos = [(topo, 51), (topo + 4, 51), (base + 4, 100), (base, 100)]
+                ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, pontos), fill=(201,) * 3)
+
+            for tipo in ("fechada", "lisa", "sem base"):
+                imagem = cena(tipo, (640, 360), vao)
+                faixa(imagem, 46, 90)
+                with self.subTest(vao=vao, tipo=tipo):
+                    leitura, m = analisar(imagem, vao)
+                    self.assertNotEqual(leitura.porta, "aberta")
+                    self.assertFalse(m["par_principal_valido"])
+                # Uma junta quase vertical, uma segunda faixa ou duas marcas
+                # ligadas ao fundo por um traço transversal.
+                for topo, ligar in ((12, False), (24, False), (24, True)):
+                    duas = imagem.copy()
+                    faixa(duas, topo, 10)
+                    if ligar:
+                        pintar_faixa(duas, vao, topo, 50, 50, 52, 201)
+                    with self.subTest(vao=vao, tipo=tipo, topo=topo, ligar=ligar):
+                        leitura, m = analisar(duas, vao)
+                        self.assertNotEqual(leitura.porta, "aberta")
+                        self.assertFalse(m["par_principal_valido"])
+
+            for tipo in ("passagem", "conflito", "reflexo"):
+                for dx in (-14, 14):
+                    with self.subTest(vao=vao, tipo=tipo, dx=dx):
+                        imagem = cena(tipo, (640, 360), vao, deslocamento=dx)
+                        self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+
+    def test_perspectiva_deslocada_recusa_junta_e_contornos_separados(self):
+        from PIL import ImageDraw
+        from cenas_docas import INCLINADO, RETO, cena, pintar_faixa, projetar
+
+        for vao in (RETO, INCLINADO):
+            for caso, formas in (
+                ("junta quase vertical", [[(20, 51), (46, 51), (90, 100), (10, 100)]]),
+                ("objetos separados", [[(0, 51), (26, 51), (10, 100), (0, 100)],
+                                       [(46, 51), (100, 51), (100, 100), (90, 100)]]),
+            ):
+                with self.subTest(vao=vao, caso=caso):
+                    imagem = cena("lisa", (640, 360), vao)
+                    for forma in formas:
+                        ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, forma), fill=(201,) * 3)
+                    pintar_faixa(imagem, vao, 0, 91, 100, 93, 60)
+                    self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+
     def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
         import numpy as np
         from visao_doca.sinais_doca import obliquas
