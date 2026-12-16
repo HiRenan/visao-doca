@@ -4,11 +4,19 @@ from math import dist
 
 import numpy as np
 
-from .geometria import Transformacao
+from .geometria import Transformacao, juntas_distribuidas
+
+
+_GRADIENTE_MINIMO = 10
+_CONTRASTE_MINIMO = 24
 
 
 def menor_borda(pontos):
     return min(dist(p, q) for p, q in zip(pontos, pontos[1:] + pontos[:1]))
+
+
+def limiar_borda(contraste):
+    return max(_GRADIENTE_MINIMO, 0.18 * contraste)
 
 
 class Grade:
@@ -35,29 +43,36 @@ class Grade:
         r, g, b = quadro[self.y, self.x].astype(np.float32).transpose(2, 0, 1)
         luz = np.zeros((100, 100), dtype=np.float32)
         luz[3:97, 3:97] = 0.299 * r + 0.587 * g + 0.114 * b
-        medidas.update(medir_luz(luz))
-        limiar = max(10, 0.18 * medidas["contraste"])
+        iluminacao, contraste_painel = medir_luz(luz)
+        medidas.update(iluminacao)
+        limiar = limiar_borda(medidas["contraste"])
         # Não deixar sombras ou marcações de fora da margem entrarem nas diferenças.
         gx = np.zeros_like(luz)
         gy = np.zeros_like(luz)
         gx[3:97, 4:96] = luz[3:97, 5:97] - luz[3:97, 3:95]
         gy[4:96, 3:97] = luz[5:97, 3:97] - luz[3:95, 3:97]
         dx, dy = np.abs(gx), np.abs(gy)
-        horizontais = (dy >= limiar) & (dy > 2 * dx)
+        direcao_horizontal = dy > 2 * dx
+        horizontais_contorno = (dy >= limiar) & direcao_horizontal
+        horizontais_painel = (dy >= limiar_borda(contraste_painel)) & direcao_horizontal
         verticais = (dx >= limiar) & (dx > 2 * dy)
         inclinadas = (dx >= limiar) & (dy >= 0.15 * dx) & (dy <= 1.5 * dx)
         bordas = (dx >= limiar) | (dy >= limiar)
+        profundidade = obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0))
+        ha_profundidade = profundidade["par_principal_valido"] or "par_alternativo" in profundidade
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
-            "painel": painel(alargar(horizontais)),
-            **obliquas(inclinadas & (gx * gy > 0), inclinadas & (gx * gy < 0)),
-            "contorno": contorno(horizontais, verticais, gy),
+            "painel": medir_painel(horizontais_contorno, horizontais_painel, gy, luz,
+                                   medidas["regioes"], ha_profundidade),
+            **profundidade,
+            "contorno": contorno(horizontais_contorno, verticais, gy),
             **detalhes_fundo(bordas[:, 3:97]),
         })
         return medidas
 
 
 def medir_luz(luz):
+    """Separe o contraste usado nas juntas das medidas publicadas do vão."""
     def contraste(regiao):
         minimo, maximo = np.percentile(regiao, [1, 99])
         return float(maximo - minimo)
@@ -70,7 +85,11 @@ def medir_luz(luz):
                 "contraste": contraste(parte),
                 "extremos": float(((parte <= 4) | (parte >= 251)).mean()),
             }
-    return {"contraste": contraste(luz[3:97, 3:97]), "regioes": regioes}
+    p1, p10, p90, p95, p99 = np.percentile(luz[3:97, 3:97], [1, 10, 90, 95, 99])
+    # Descarte os 10% ou 5% mais claros só se ainda houver contraste
+    # suficiente sem as marcas escuras esparsas. Mantenha P1 para as juntas.
+    claro_painel = next((p for p in (p90, p95) if p - p10 >= _CONTRASTE_MINIMO), p99)
+    return {"contraste": float(p99 - p1), "regioes": regioes}, float(claro_painel - p1)
 
 
 def alargar(mascara):
@@ -107,17 +126,197 @@ def juntas_painel(centros):
     return juntas
 
 
-def painel(horizontais):
+def limiar_base(luz):
+    # Uma faixa pode ter uma subida e uma descida. Outra transição no
+    # mesmo sentido indica que o contraste da coluna mistura estruturas.
+    passos = np.diff(luz[84:97], axis=0)
+    subidas = np.count_nonzero(passos >= _GRADIENTE_MINIMO, axis=0)
+    descidas = np.count_nonzero(passos <= -_GRADIENTE_MINIMO, axis=0)
+    # Sob iluminação desigual admita um nível a menos na borda somente
+    # se a própria coluna atingir o contraste necessário sem outra faixa.
+    suficiente = np.ptp(luz[85:97], axis=0) >= _CONTRASTE_MINIMO
+    tolerancia = (subidas <= 1) & (descidas <= 1) & suficiente
+    return np.where(tolerancia, _CONTRASTE_MINIMO - 1, _CONTRASTE_MINIMO)
+
+
+def bordas_base(luz, gy, pares):
+    """Confira a transição comum aos dois gradientes que apoiam a base."""
+    # As bordas em 84–95 podem participar dos pares 83/84 até 94/95.
+    # A linha 96 tem luminância válida, mas já não tem gradiente.
+    inicio, fim = 83, 96
+    gradientes = gy[inicio:fim]
+    passo = np.diff(luz[inicio:fim], axis=0)
+    modulo = np.abs(passo)
+    comuns = pares[inicio:fim - 1] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
+    limiar = limiar_base(luz)
+
+    def extremos(passos, duplas):
+        # Alinhe as diferenças de uma e duas células pelo ponto de chegada.
+        pontos = passos >= _GRADIENTE_MINIMO
+        pontos[1:] |= duplas >= _GRADIENTE_MINIMO
+        return pontos
+
+    def contexto(a, b, sentido, *, acima):
+        # Percorra cada lado a partir do passo comum, sem incluí-lo.
+        # Oriente a luz para que a volta do patamar seja sempre decrescente.
+        # Acima há uma célula para completar a queda, duas para a volta
+        # e uma para conferir seu apoio. Só os passos da busca iniciam bordas.
+        duplas = gy[a + 1:b] * sentido
+        if acima:
+            niveis = luz[a - 4:b + 1][::-1] * -sentido
+            duplas = duplas[::-1]
+        else:
+            niveis = luz[a:b + 1] * sentido
+        passos = np.diff(niveis[:b - a + 1], axis=0)
+        return niveis, passos, duplas, extremos(-passos, -duplas)
+
+    def fundo_sustentado(distancia, inversao, oposto, salto):
+        # Use a extensão de um gradiente (três células) nos dois lados.
+        # Na saída da outra marca, o primeiro salto pode parar a meio caminho.
+        # Tome o menor contraste com o patamar nas três primeiras amostras.
+        niveis, _, _, saidas = oposto
+        apos = np.logical_or.accumulate(saidas, axis=0)
+        primeiras = apos.copy()
+        primeiras[3:] &= ~apos[:-3]
+        perfil = salto + (niveis[1:] - niveis[0])
+        contrastes = perfil[:len(saidas)]
+        referencia = np.min(contrastes, axis=0, where=primeiras, initial=np.inf)
+
+        def no_fundo(valores):
+            return (valores >= limiar) & (np.abs(valores - referencia) < _GRADIENTE_MINIMO)
+
+        # A saída pode continuar depois de um trecho plano. Só separe
+        # outra queda se a luz já voltou à ponta externa do gradiente
+        # com contraste suficiente. Uma nova subida também encerra a saída.
+        minimo = np.minimum.accumulate(np.where(apos, contrastes, np.inf), axis=0)
+        ponta = contrastes[0]
+        voltou = apos & (contrastes <= ponta) & (contrastes >= limiar)
+        alcancou = np.logical_or.accumulate(voltou, axis=0)
+        nova_queda = alcancou & (ponta - contrastes >= _GRADIENTE_MINIMO)
+
+        # Fundo, entrada, vale e volta em um ou dois passos. A amostra
+        # seguinte, se ainda na grade, só pode vetar um pico isolado.
+        transicao = perfil[:len(saidas) + 3]
+        antes, vale = transicao[:-3], transicao[2:-1]
+        volta = no_fundo(transicao[3:])
+        seguintes = perfil[4:]
+        volta[:len(seguintes)] &= seguintes >= limiar
+        depois = np.where(volta, transicao[3:], -np.inf)
+        depois[:-1] = np.maximum(depois[:-1], depois[1:])
+        suave = no_fundo(antes) & (np.minimum(antes, depois) - vale >= _GRADIENTE_MINIMO)
+        # Delimite a nova queda desde a entrada, uma célula antes do vale.
+        n = min(len(suave), len(nova_queda) - 1)
+        nova_queda[1:n + 1] |= alcancou[:n] & suave[:n]
+
+        outra_marca = nova_queda | (contrastes - minimo >= _GRADIENTE_MINIMO)
+        retorno = apos & ~np.logical_or.accumulate(outra_marca, axis=0)
+        insuficiente = (retorno & (contrastes < limiar)).any(axis=0)
+
+        # Uma luz espessa também pode ter tom estável. Exija o mesmo
+        # fundo antes da inversão, com contraste suficiente nos dois lados.
+        apoio = no_fundo(distancia) & ~np.logical_or.accumulate(inversao, axis=0)
+        sustentado = (apoio[:-2] & apoio[1:-1] & apoio[2:]).any(axis=0)
+        return saidas[:-2].any(axis=0) & (referencia >= limiar) & ~insuficiente & sustentado
+
+    def avaliar(lado, oposto, salto):
+        niveis, passos, duplas, saidas = lado
+
+        # Um patamar ou uma inversão encerra a transição desse lado.
+        continuos = np.logical_and.accumulate(passos > 0, axis=0)
+        outra = np.sum(passos, axis=0, where=continuos) >= _GRADIENTE_MINIMO
+
+        # Conte só a primeira volta contínua depois do patamar.
+        patamar = np.logical_and.accumulate(passos == 0, axis=0)
+        volta = np.logical_and.accumulate(patamar | (passos < 0), axis=0)
+        total = -np.sum(passos, axis=0, where=volta)
+        propria = patamar[0] & (total >= limiar)
+        if propria.any():
+            # Só o último ponto do patamar precede um passo não nulo.
+            primeiro = -np.sum(passos[1:], axis=0, where=patamar[:-1])
+            # A inversão deve chegar a um tom distinto dos dois extremos.
+            # Se a volta já se sustentou no fundo, a inversão é de outra faixa.
+            distancia = niveis[0] - niveis[1:len(passos) + 1]
+            fundo = (distancia >= _GRADIENTE_MINIMO) & (total - distancia >= _GRADIENTE_MINIMO)
+            inversao = extremos(passos, duplas) & fundo
+            vizinha = (primeiro < limiar) & (total - primeiro >= _GRADIENTE_MINIMO) & inversao.any(axis=0)
+            if (propria & vizinha).any():
+                propria &= ~vizinha | fundo_sustentado(distancia, inversao, oposto, salto)
+        return saidas.any(axis=0), outra, propria
+
+    contraste = np.abs(gradientes)
+    fortes = contraste >= limiar
+    outro = np.maximum(contraste[:-1], contraste[1:]) - modulo
+    soma = (fortes[:-1] | fortes[1:]) & (modulo < limiar)
+    # Limite a busca à altura da base para evitar juntas distantes.
+    alcance = len(passo)
+    for i in np.flatnonzero((comuns & soma).any(axis=1)):
+        y = inicio + i
+        sentido = np.sign(passo[i])
+        superior = contexto(y - alcance, y, sentido, acima=True)
+        inferior = contexto(y + 1, min(y + 1 + alcance, fim), sentido, acima=False)
+        antes, acima, base_acima = avaliar(superior, inferior, modulo[i])
+        depois, abaixo, base_abaixo = avaliar(inferior, superior, modulo[i])
+        # Mantenha o veto dos dois saltos diretos. Para uma transição
+        # suavizada, confira a contribuição do mesmo lado da borda.
+        combinada = (outro[i] >= _GRADIENTE_MINIMO)
+        combinada |= fortes[i] & acima & ~base_abaixo
+        combinada |= fortes[i + 1] & abaixo & ~base_acima
+        comuns[i] &= ~(soma[i] & combinada & antes & depois)
+
+    # A última borda só pode receber apoio do par 94/95.
+    comuns[:-1] |= comuns[1:]
+    return comuns & fortes[1:]
+
+
+def medir_painel(fortes, candidatas, gy, luz, regioes, profundidade):
+    original = painel(alargar(fortes))
+    # Uma marca intermediária pode fundir faixas já distintas. Preserve
+    # o conjunto inteiro, inclusive a separação entre juntas e base.
+    if (juntas_distribuidas(original["juntas_y"])
+            or (original["base_continua"] and juntas_distribuidas(original["juntas_laterais_y"]))
+            or np.array_equal(fortes, candidatas)):
+        return original
+
+    # Uma transição larga produz dois gradientes consecutivos no mesmo
+    # sentido. Um risco de uma célula produz dois isolados e opostos.
+    bordas = np.abs(gy) >= _GRADIENTE_MINIMO
+    pares = bordas[:-1] & bordas[1:] & (gy[:-1] * gy[1:] > 0)
+    duplas = np.zeros_like(candidatas)
+    duplas[:-1] |= pares
+    duplas[1:] |= pares
+    base_visivel = all(
+        regioes["base_" + lado]["contraste"] >= _CONTRASTE_MINIMO
+        for lado in ("esquerda", "centro", "direita")
+    )
+    apoio = alargar(candidatas)
+    espessas = alargar(candidatas & duplas)
+    sustentadas = 2 * espessas.sum(axis=1) >= apoio.sum(axis=1)
+    recuperado = painel(apoio & sustentadas[:, None], base_visivel=base_visivel)
+    # O apoio parcial ainda pode contradizer uma abertura. Preserve essa
+    # evidência quando não há um possível fechamento a verificar.
+    if (profundidade or not recuperado["base_continua"]
+            or not juntas_distribuidas(recuperado["juntas_y"])):
+        return recuperado
+
+    # Só os pontos espessos contam para o apoio em cada região. Confira
+    # a borda da própria base antes de aplicar a tolerância de uma célula.
+    locais = candidatas & duplas
+    locais[84:96] &= bordas_base(luz, gy, pares)
+    return painel(alargar(locais))
+
+
+def painel(horizontais, *, base_visivel=True):
     apoio = np.array([horizontais[:, a:b].mean(axis=1) for a, b in ((3, 20), (20, 80), (80, 97))])
     esquerda, direita = apoio[0] >= 0.75, apoio[2] >= 0.75
     completas = centros_faixas(esquerda & (apoio[1] >= 0.85) & direita)
-    bases = [y for y in completas if 85 <= y < 97]
+    faixas_base = [y for y in completas if 85 <= y < 97]
+    bases = faixas_base if base_visivel else []
 
     def perto_do_centro(lado):
         # Exija apoio na mesma linha, a até uma célula do centro de
         # cada faixa. Só a sobreposição das pontas pode ser acidental.
         centros = np.zeros_like(lado)
-        centros[centros_faixas(lado, bases)] = True
+        centros[centros_faixas(lado, faixas_base)] = True
         return lado & alargar(centros)
 
     alinhadas = perto_do_centro(esquerda) & perto_do_centro(direita)

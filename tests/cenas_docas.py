@@ -10,10 +10,7 @@ RETO = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
 INCLINADO = [[0.25, 0.13], [0.71, 0.18], [0.86, 0.82], [0.16, 0.74]]
 
 
-def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
-    imagem = Image.new("L", tamanho, fundo)
-    desenho = ImageDraw.Draw(imagem)
-
+def projetar(vao, tamanho, vertices):
     def ponto(x, y):
         a, b, c, d = vao
         return tuple(round(dim * (
@@ -21,8 +18,15 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
             + y * ((100 - x) * d[i] + x * c[i])
         ) / 10000) for i, dim in enumerate(tamanho))
 
+    return [ponto(x, y) for x, y in vertices]
+
+
+def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
+    imagem = Image.new("L", tamanho, fundo)
+    desenho = ImageDraw.Draw(imagem)
+
     def forma(cor, *vertices):
-        desenho.polygon([ponto(x, y) for x, y in vertices], fill=cor + brilho)
+        desenho.polygon(projetar(vao, tamanho, vertices), fill=cor + brilho)
 
     def bloco(x0, y0, x1, y1, cor):
         forma(cor, (x0, y0), (x1, y0), (x1, y1), (x0, y1))
@@ -70,6 +74,189 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
     if tipo == "saturada":
         bloco(0, 0, 100, 100, 255)
     return imagem.convert("RGB")
+
+
+def par_com_faixa(tipo, vao=RETO, contraste=26, brilho=0):
+    """Mesma cena com e sem um realce entre duas juntas."""
+    original = cena(tipo, (640, 360), vao).getchannel("R")
+    tons = {130: 100, 54: 100 - contraste}
+    normal = original.point(lambda v: tons.get(v, v))
+    realce = normal.copy()
+    faixa = [(30, 15), (65, 15), (65, 19), (30, 19)]
+    ImageDraw.Draw(realce).polygon(projetar(vao, normal.size, faixa), fill=239)
+    return tuple(i.point(lambda v: v + brilho).convert("RGB") for i in (normal, realce))
+
+
+def pintar_faixa(imagem, vao, x, y, u, v, tom):
+    vertices = [(x, y), (u, y), (u, v), (x, v)]
+    ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, vertices), fill=(tom,) * 3)
+
+
+def marcas_no_painel():
+    """Mantenha o realce e varie só uma marca, sem apagar as juntas."""
+    for tipo, vao, marca in (
+        ("conflito", RETO, (0, 40, 100, 44, 72)),
+        ("conflito", INCLINADO, (0, 41, 100, 44, 72)),
+        ("lisa", RETO, (27, 55, 57, 78, 130)),
+        ("sem base", RETO, (0, 90, 100, 91, 86)),
+    ):
+        _, original = par_com_faixa(tipo, vao, contraste=40)
+
+        if tipo == "lisa":
+            for y in (10, 24, 37, 47, 91):
+                pintar_faixa(original, vao, 0, y, 100, y + 1, 74)
+        alterada = original.copy()
+        pintar_faixa(alterada, vao, *marca)
+        yield tipo, vao, original, alterada
+
+
+def apoios_parciais(vao):
+    """Varie só a luz afastada ou a largura do trecho espesso."""
+    for tipo in ("sem base", "lisa"):
+        linhas = (91,) if tipo == "sem base" else (10, 24, 37, 47, 91)
+        _, sombra = par_com_faixa(tipo, vao)
+        risco = sombra.copy()
+        if tipo == "lisa":
+            pintar_faixa(risco, vao, 27, 55, 57, 78, 130)
+        for y in linhas:
+            pintar_faixa(sombra, vao, 0, y, 100, y + 2, 86)
+            pintar_faixa(risco, vao, 0, y, 100, y + 1, 74)
+        iluminada = sombra.copy()
+        pintar_faixa(iluminada, vao, 15, 76 if tipo == "lisa" else 85, 85, 87, 130)
+        yield tipo, "mancha", sombra, iluminada
+        for x, u in ((20, 80), (0, 65), (35, 100)):
+            ampliada = risco.copy()
+            for y in linhas:
+                pintar_faixa(ampliada, vao, x, y, u, y + 2, 74)
+            yield tipo, (x, u), risco, ampliada
+
+    _, sombra = par_com_faixa("sem base", vao)
+    pintar_faixa(sombra, vao, 0, 92, 100, 94, 86)
+    for tom in (112, 118):
+        iluminada = sombra.copy()
+        pintar_faixa(iluminada, vao, 0, 85, 100, 87, tom)
+        yield "sem base", tom, sombra, iluminada
+
+
+def marcas_proximas(vao, polaridade=1):
+    """Separe as marcas por uma ou duas células de fundo e varie só a luz."""
+    _, fundo = par_com_faixa("sem base", vao)
+    casos = (("sombra", 2, 14, 88), ("risco", 1, 26, 87), ("centro", 1, 26, 87))
+    for tipo, altura, contraste, y in casos:
+        marca = fundo.copy()
+        tom = 100 - polaridade * contraste
+        pintar_faixa(marca, vao, 0, 91, 100, 91 + altura, tom)
+        if tipo == "centro":
+            pintar_faixa(marca, vao, 20, 91, 80, 93, tom)
+        luz, par, afastadas = fundo.copy(), marca.copy(), marca.copy()
+        for imagem, inicio in ((luz, y), (par, y), (afastadas, y - 1)):
+            pintar_faixa(imagem, vao, 0, inicio, 100, inicio + 2, 100 + polaridade * 14)
+        yield tipo, marca, luz, par, afastadas
+
+
+def marcas_na_borda(vao, polaridade, inicio=83, fundo=87, fim=90):
+    """Deixe uma célula de fundo entre duas marcas de sentidos opostos."""
+    _, isolada = par_com_faixa("sem base", vao)
+    pintar_faixa(isolada, vao, 0, fundo + 1, 100, fim, 100 - polaridade * 14)
+    par = isolada.copy()
+    pintar_faixa(par, vao, 0, inicio, 100, fundo, 100 + polaridade * 14)
+    return isolada, par
+
+
+def transicao_interna(vao, polaridade=1, refletida=False, passo=7):
+    """Separe as marcas de 18 e 14 níveis por uma célula de fundo."""
+    _, fixa = par_com_faixa("sem base", vao)
+    y = 90 if refletida else 85
+    pintar_faixa(fixa, vao, 0, y, 100, y + 2, 100 - polaridade * 18)
+    par = fixa.copy()
+    y = 85 if refletida else 88
+    pintar_faixa(par, vao, 0, y, 100, y + 4, 100 + polaridade * 14)
+    pintar_faixa(par, vao, 0, 88, 100, 89, 100 + polaridade * passo)
+    return fixa, par
+
+
+def marcas_no_patamar(vao, polaridade=1, refletida=False):
+    """Ponha um risco ou uma luz do outro lado da marca de 18 níveis."""
+    luz = 100 + polaridade * 14
+    _, par = transicao_interna(vao, polaridade, refletida)
+    risco = par.copy()
+    y = 93 if refletida else 83
+    pintar_faixa(risco, vao, 0, y, 100, y + 1, luz)
+    yield "risco", par, risco
+
+    def iluminar(imagem, abaixo, suavizar):
+        y = 91 if abaixo else 83
+        pintar_faixa(imagem, vao, 0, y, 100, y + 4, luz)
+        if suavizar:
+            entrada = 91 if abaixo else 86
+            pintar_faixa(imagem, vao, 0, entrada, 100, entrada + 1, 100 + polaridade * 7)
+
+    _, fixa = par_com_faixa("sem base", vao)
+    pintar_faixa(fixa, vao, 0, 88, 100, 90, 100 - polaridade * 18)
+    for tipo in ("direta", "suavizada"):
+        vizinha = fixa.copy()
+        iluminar(vizinha, abaixo=not refletida, suavizar=tipo == "suavizada")
+        ambas = vizinha.copy()
+        iluminar(ambas, abaixo=refletida, suavizar=True)
+        yield tipo, vizinha, ambas
+
+
+def luz_em_dois_saltos(vao, saida, polaridade=1, refletida=False, sem=None):
+    """Separe duas luzes por uma faixa fraca e varie a saída de uma delas."""
+    _, imagem = par_com_faixa("sem base", vao)
+
+    def faixa(y, fim, contraste):
+        if refletida:
+            y, fim = 175 - fim, 175 - y  # Reflexão em torno do centro da linha 87.
+        pintar_faixa(imagem, vao, 0, y, 100, fim, 100 + polaridade * contraste)
+
+    if sem != "fixa":
+        faixa(79 if refletida else 77, 84, 14)
+    if sem != "central":
+        faixa(85, 87, -18)
+    if sem != "variavel":
+        faixa(88, 89, 7)
+        faixa(89, 91, 22)
+        for y, contraste in enumerate(saida, 91):
+            faixa(y, y + 1, contraste)
+        faixa(91 + len(saida), 97, 0)
+    return imagem
+
+
+def luz_com_pico_na_ponta(vao, polaridade=1):
+    """Prolongue a saída da luz e varie só a última amostra de retorno."""
+    luz = luz_em_dois_saltos(vao, (7, 7, 7), polaridade, refletida=True)
+    pintar_faixa(luz, vao, 0, 70, 100, 76, 100)
+    pintar_faixa(luz, vao, 0, 76, 100, 84, 100 + polaridade * 7)
+    pintar_faixa(luz, vao, 0, 74, 100, 75, 100 - polaridade * 4)
+    pico = luz.copy()
+    pintar_faixa(pico, vao, 0, 72, 100, 73, 100 + polaridade * 11)
+    return luz, pico
+
+
+def base_com_junta_distante(vao, contraste=14, polaridade=1, refletida=False):
+    """Varie o realce sem alterar a base nem a junta além do fundo."""
+    imagens = par_com_faixa("sem base", vao)
+    perfil = (-6, -16, -26, -26, -7, 0, 14, 14)
+    inicio, junta = 83, 74
+    if refletida:
+        perfil = perfil[::-1]
+        inicio, junta = 84, 96
+    for imagem in imagens:
+        for y, valor in enumerate(perfil, inicio):
+            pintar_faixa(imagem, vao, 0, y, 100, y + 1, 100 + polaridade * valor)
+        pintar_faixa(imagem, vao, 0, junta, 100, junta + 2, 100 - polaridade * contraste)
+    return imagens
+
+
+def base_suavizada(vao, polaridade=1):
+    """Preserve o patamar de contraste 26 e acrescente uma sombra vizinha."""
+    _, base = par_com_faixa("sem base", vao)
+    for y, contraste in enumerate((7, 26, 26, 16, 6), start=90):
+        pintar_faixa(base, vao, 0, y, 100, y + 1, 100 - polaridade * contraste)
+    sombra = base.copy()
+    pintar_faixa(sombra, vao, 0, 86, 100, 88, 100 - polaridade * 14)
+    return base, sombra
 
 
 def gravar(entrada, imagens, taxa=10, filtro="null"):

@@ -88,7 +88,7 @@ O vão é interpolado em uma grade de 100 × 100 pelos quatro cantos calibrados.
 | Sinal | Critério local |
 | --- | --- |
 | Visibilidade | Borda do vão de pelo menos 48 px no original e na redução. Contraste de luminância P99 − P1 ≥ 24. Em cada região decisiva, no máximo 25% dos pontos com luminância ≤ 4 ou ≥ 251. |
-| Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
+| Estrutura | Diferenças entre vizinhos opostos de pelo menos 10 ou 18% do contraste, valendo o maior. Só as horizontais do painel usam o ajuste para realces descrito abaixo. Mais de 50% de pontos de borda no bloco superior ou no das oblíquas deixam a estrutura incerta. |
 | Painel | Pelo menos três juntas entre as linhas 8 e 83, separadas por 7 ou mais, com a primeira antes de 45, a última em 45 ou depois e extensão de pelo menos 35. Uma faixa distinta deve fechar a base entre 85 e 96. Cada faixa precisa de apoio de 75% em cada lateral e 85% no centro. |
 | Abertura | As duas arestas de maior apoio, uma de cada lado, convergem para o fundo entre as linhas 56 e 82. Exige-se inclinação absoluta de 0,25 a 1,1, apoio ≥ 80% por lado e separação de pelo menos 40 na linha 82. Outro par que atenda aos mesmos limites pode indicar conflito com o painel. |
 | Compartimento | Contorno interno de largura ≥ 55 com quatro cantos, duas laterais e duas travessas com apoio ≥ 80%. As oblíquas devem chegar a até 8 células dos cantos inferiores. A soleira requer uma segunda borda oposta a 2–10 células, apoio ≥ 80% e contraste ≥ 10 no centro da base. |
@@ -99,6 +99,74 @@ Após aplicar a tolerância, cada faixa horizontal contínua conta uma vez pela 
 Nas juntas completas e nas laterais, o ensaio percorre os centros de 8 a 83 de cima para baixo. Mantém o primeiro e escolhe cada próximo a pelo menos sete linhas do anterior. Se encontrar três ou mais, usa o maior centro elegível como última junta. Assim preserva o espaçamento e cobre a maior extensão possível. Se existir uma trinca válida entre os centros medidos, a distribuição será reconhecida. Essa garantia só vale depois de separar as faixas. Marcas que se fundem na imagem podem formar um único centro.
 
 A busca tolera até duas células de desvio nas oblíquas e uma nas juntas e lados do contorno. Neste último, pelo menos metade do segmento precisa ter apoio na posição exata. Padrões de pintura, sombras, reflexos, corredores e oclusões podem imitar contornos. Portas lisas, pisos sem linhas e veículos com soleira pouco contrastada podem passar despercebidos.
+
+### Quando uma faixa clara aparece entre as juntas
+
+Uma faixa clara pode elevar P99 sem cobrir nenhuma junta. Primeiro, o ensaio mede o painel com o limiar geral do vão. Se já encontrou juntas completas distribuídas, preserva essa medição inteira, mesmo sem base. Também a preserva quando há juntas laterais distribuídas e uma base contínua. Assim, uma marca intermediária mais fraca não une duas faixas fortes que já sustentam um conflito com a profundidade.
+
+Para recuperar juntas que o limiar geral pode ter deixado de fora, o ensaio tenta desconsiderar os 10% mais claros da grade interna. Usa **P90 − P1** se **P90 − P10 ≥ 24**. Se faltar contraste, tenta **P95 − P1** com a mesma exigência de 24 níveis entre P95 e P10. Se ambos falharem, vale P99 − P1.
+
+P90 permite lidar com faixas mais largas. P95 preservou a leitura em um painel com brilho desigual após compressão. A comparação com P10 evita que apenas algumas sombras finas e um realce isolado reduzam o limiar em um fundo uniforme. O campo `contraste`, a visibilidade, a densidade de bordas, o fundo, o contorno e a profundidade continuam usando P99 − P1.
+
+Quando a recuperação muda as bordas candidatas, o ensaio procura pares de diferenças verticais de mesmo sentido em células consecutivas da mesma coluna. Ambas precisam ter módulo de pelo menos 10. Um risco de uma célula tende a produzir diferenças isoladas de sentidos opostos.
+
+Na primeira leitura da recuperação, pelo menos metade do apoio da linha precisa ter esses pares. Para reconhecer a base, cada região também precisa de P99 − P1 de pelo menos 24. Essa leitura parcial pode sustentar um conflito com a profundidade e manter a porta inconclusiva. Uma borda com `apoio_base` alto pode ficar fora de `bases_y` por falta de contraste.
+
+Se a recuperação indicar juntas distribuídas e base contínua sem evidência de profundidade, o ensaio verifica o possível fechamento com duas exigências adicionais.
+
+1. Só contam pontos com o par de diferenças. Na mesma faixa, esses pontos precisam cobrir pelo menos 75% de cada lateral e 85% do centro. Engrossar apenas o centro de um risco deixa as laterais sem apoio suficiente.
+2. Na base, o contraste da própria borda precisa chegar a 24. Sob iluminação desigual, admite-se um nível a menos se a coluna atingir 24 entre as linhas 85 e 96 e tiver no máximo uma subida e uma descida de pelo menos 10, incluindo a entrada na base. Uma variação menor que 10 pode passar por iluminação desigual e ainda levar a um falso fechamento perto desse limite.
+
+Cada diferença vertical compara células a duas linhas de distância. Duas diferenças consecutivas compartilham o passo entre as duas células centrais. Na base recuperada, esse passo precisa ter o mesmo sentido das duas diferenças e módulo de pelo menos 10. Assim, um trecho plano entre a luz e um risco fino impede que as bordas formem um par.
+
+Uma luz e uma sombra separadas por uma única célula de fundo também podem somar dois saltos fracos na mesma diferença. Se o outro salto atingir 10 no mesmo sentido e houver uma variação oposta de pelo menos 10 antes e outra depois, o passo comum precisa atingir sozinho o contraste exigido.
+
+A segunda transição pode estar suavizada. Nesse caso, o ensaio parte do passo vizinho que contribui para a diferença e soma os passos consecutivos no mesmo sentido até encontrar um trecho plano ou uma inversão. Exclui o passo comum dessa soma. Se a transição alcançar 10 e as duas extremidades estiverem visíveis, as marcas também ficam separadas.
+
+Uma base legítima pode ter um patamar do outro lado do passo comum. A primeira volta contínua a partir desse patamar pode comprovar o contraste da própria faixa. Se o primeiro salto já atingir o contraste exigido, ele basta. Caso contrário, a volta pode incluir uma marca vizinha. Há indício dessa mistura quando os passos restantes contribuem com pelo menos 10 níveis e uma inversão de pelo menos 10 chega a um tom intermediário, separado dos dois extremos por pelo menos 10 níveis.
+
+Nesse caso, o ensaio só aceita a soma se observar o fundo dos dois lados da faixa. Na saída da marca do lado oposto ao patamar, toma como referência o menor contraste com o patamar nas três primeiras células, a extensão de um gradiente. A referência precisa atingir o contraste exigido. Na volta do patamar, antes da inversão, três células consecutivas também precisam atingir esse contraste e diferir da referência em menos de 10 níveis.
+
+Uma luz pode manter um tom intermediário por várias células. Se a saída continuar e o contraste com o patamar ficar abaixo do corte da coluna, o ensaio descarta esse apoio. A comparação segue a mesma regra nos dois sentidos e com os tons invertidos. Contando a saída como uma descida, uma subida de 10 níveis a partir do mínimo observado indica outra marca. Uma queda de 10 ou mais abaixo do tom da ponta externa do gradiente também indica outra marca se a saída já alcançou essa ponta ou passou por ela mantendo contraste suficiente.
+
+Depois que a luz alcança o fundo, a entrada de outra junta pode ocupar dois passos. O ensaio atribui o primeiro passo à junta se a queda completa atingir 10 níveis e a volta ao fundo recuperar pelo menos 10 em até dois passos. Antes e depois da junta, o contraste precisa atingir o corte da coluna e diferir da referência em menos de 10 níveis. Um pico isolado que perde o contraste na amostra seguinte não comprova a volta.
+
+A busca por bordas começa no passo comum e alcança até 12 células de cada lado, a altura da região da base. Se a entrada começar na última célula da busca, o ensaio pode consultar mais uma para completar a queda e duas para conferir a volta. Quando a amostra seguinte ainda está na grade útil, ela serve apenas para descartar um pico isolado. A linha 96 pode comprovar a volta sozinha no fim da grade. Se o fundo só reaparece na linha 97, falta evidência para distinguir duas marcas de uma borda suavizada.
+
+O ensaio aplica a tolerância espacial de uma célula uma vez em cada máscara, sempre a partir das bordas originais. Publica as medidas do painel usadas na decisão. A verificação adicional pode perder um fechamento verdadeiro se a compressão ou uma obstrução reduzir o apoio numa das três regiões.
+
+Rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k faixa_clara -v`. Os controles comparam os mesmos desenhos de 640 × 360 com e sem uma faixa de luminância 239 entre 30% e 65% da largura e 15% e 19% da altura do vão. Combinam duas projeções, cinco cenas, contrastes de junta de 26, 40 e 60 e variações de brilho de −12, zero e +12. No painel frontal de tom 100 e juntas de tom 74, a faixa elevou o contraste publicado de 26 para 165. O limiar geral subiu de 10 para 29,7. Nas horizontais do painel, o limiar ficou em 10 e preservou as seis juntas e a base na linha 91.
+
+Nos quatro MP4 a 10 Hz, a faixa só aparece de 1 a 2 s. Confira `candidato.porta` e os intervalos de `porta` e `veiculo` separadamente. Antes do ajuste, a cena de conflito tinha 1 s de abertura indevida com confirmação em 1,5 s. O veículo incerto deixava o estado conjunto inconclusivo pelos mesmos 3 s.
+
+| Cena | Porta nos 3 s após o ajuste | Veículo | Confirmação |
+| --- | --- | --- | --- |
+| Painel completo | Fechada | `null` | Porta em 0,5 s |
+| Juntas e profundidade | Inconclusiva | `null` | Nenhuma |
+| Painel sem base | Inconclusiva | `null` | Nenhuma |
+| Vão livre | Aberta | Ausente | Porta e veículo em 0,5 s |
+
+Para conferir as marcas, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k marca_no_painel -v`. Nos quatro MP4 o realce fica visível por 3 s e a marca adicional aparece de 1 a 2 s. Nos dois conflitos, a medição preserva as juntas em 11, 23, 35 e 48. No fundo liso, a luz distante das sombras finas não produz um painel. Na porta sem base, o traço fraco não comprova fechamento. A porta permanece inconclusiva e o veículo nulo, sem início de evidência nem confirmação em nenhum dos quatro arquivos.
+
+Para conferir o apoio parcial, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k apoio_da_base -k marcas_proximas -v`. Nos controles das duas projeções, as combinações de luz e sombra ou risco, com uma ou duas células de fundo entre elas, mantêm a porta inconclusiva e o veículo nulo. Uma base completa com a mancha afastada mantém o fechamento. Quando a faixa ganha espessura em toda a largura só no segundo central, a porta fecha nesse segundo com confirmação após 0,5 s de evidência.
+
+Para conferir os limites da busca, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k marcas_na_borda -v`. No painel sem base de tom 100, uma faixa de tom 114 em 83–87 e outra de tom 86 em 88–90 deixam uma célula de fundo em 87. O salto de 82 para 83 ajuda a distinguir as marcas. Nas duas vistas, mesmo invertendo os tons, a porta fica inconclusiva nos 3 s, sem confirmação de porta ou veículo.
+
+Para conferir a transição suavizada, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k transicao_interna -v`. No frontal, a sequência de tons 82, 100, 107 e 114 produz uma diferença de 25 entre 82 e 107. Os dois passos de 7 a partir do fundo 100 revelam a segunda marca. A porta fica inconclusiva. No controle com base de contraste 26, o fechamento permanece com e sem a sombra vizinha. Ainda há falsos fechamentos após compressão forte. Em CRF 30, com a marca escura em 83–90 e a clara em 91–93, a segunda transição visível ficou entre 5 e 8 níveis e a porta fechou indevidamente por 1 s.
+
+Para conferir a volta do patamar, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k volta_do_patamar -v`. Na sequência RGB 82 → 100 → 114 → 100, a primeira faixa contribui com 18 níveis. Os 14 seguintes pertencem ao risco, cuja saída revela de novo o fundo 100. No MP4 frontal, a soma de 19 e 15 níveis gerava 1 s de fechamento indevido, com confirmação em 1,5 s. Agora a porta fica inconclusiva nos 3 s, com `veiculo` nulo e sem confirmações.
+
+No controle com três marcas, o gradiente de 82 a 107 aparenta ter 25 níveis de contraste. A luz vizinha desce de 122 para 111 e só depois para 100. Mesmo com três células em 111 ou uma descida por 111, 110 e 109, o fundo visível em 100 deixa apenas 18 níveis de contraste. Prolongar a transição de duas para três células gerava 1 s de falso fechamento. No original, em CRF 18 e em CRF 30, a porta permanece inconclusiva pelos 3 s nas duas variações.
+
+No controle refletido, a entrada na linha 75 e o vale na 74 permitem uma volta até a linha 72. O pico de tom 111 nessa linha dá 29 níveis de contraste com o patamar de tom 82. Na linha 71, o contraste já caiu para 18. O ensaio descarta o pico mesmo que a luz suba de novo na linha 70.
+
+No controle positivo, a volta 74 → 84 → 94 → 100 recupera 26 níveis. Há sete células de fundo antes da junta de tom 86. Com o realce apenas no segundo central, a junta antes interrompia o fechamento por 1 s. Com junta e realce fixos, a perda chegava a 3 s. No original e em CRF 18, a porta agora permanece fechada nos 3 s, com início em zero, confirmação em 0,5 s e veículo nulo. Em CRF 30 o patamar pode perder a uniformidade e ainda há perda de fechamento.
+
+No lado da luz, a volta a 100 também sustenta os 26 níveis antes de uma segunda junta em 86. Na entrada suavizada 100 → 93 → 86, a queda de 14 e a volta a 100 na linha 96 distinguem a junta. Alterar só a primeira célula da entrada no segundo central interrompia o fechamento por 1 s. No original e em CRF 18, a porta agora permanece fechada nos 3 s, com confirmação em 0,5 s e veículo nulo.
+
+Com tom 93 nas duas células, a queda de apenas 7 níveis se confunde com a continuação da saída. Quando o realce aparece no segundo central, esse trecho continua inconclusivo no original e em CRF 18. No sentido inverso, uma saída que pareça outra junta depois de um trecho de contraste suficiente ainda pode causar falso fechamento.
+
+O ajuste é heurístico. Um realce amplo pode alcançar até P90. Juntas fracas, compressão forte ou uma lateral coberta ainda podem levar a uma abertura indevida. Sem o realce, marcas que já passam pelo limiar geral ainda podem unir juntas ou simular uma base. Sombras largas e contrastadas podem imitar a própria estrutura do painel. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
 
 ### Como conferir a profundidade
 
@@ -150,3 +218,19 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 | Corredor, 3 s | 960 × 540, 36 quadros, uma doca | 0,51 s | 0,30 s | 58 103 bytes |
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.
+
+Para medir o custo da verificação da volta do patamar, repeti `decidir(grade.medir(rgb))` com grades e bytes RGB prontos. A tabela mostra a média de CPU por observação em 12 rodadas de cada lote, após aquecimento.
+
+| Controles | Observações por lote | Antes | Com a verificação |
+| --- | ---: | ---: | ---: |
+| Matriz de contraste e brilho | 180 × 3 | 2,62 ms | 2,57 ms |
+| Apoio parcial e fechamento | 20 × 9 | 3,45 ms | 3,31 ms |
+| Marcas próximas à borda | 20 × 9 | 3,52 ms | 3,25 ms |
+| Transição interna e base suavizada | 32 × 6 | 2,92 ms | 3,00 ms |
+| Volta do patamar com risco, luz ou base verdadeira | 40 × 5 | 2,99 ms | 3,16 ms |
+
+Os tempos dos lotes variaram, com sobreposição entre as versões em todos os grupos. O custo em uma gravação depende da frequência com que o ensaio precisa conferir um possível fechamento.
+
+Em uma segunda comparação, medi o efeito de conferir o fundo dos dois lados da faixa. Usei 12 rodadas após aquecimento, alternando a ordem das versões. A média de CPU por observação passou de 2,44 para 2,42 ms na matriz de 180 casos, de 3,00 para 3,09 ms nos 200 exemplos de volta do patamar e de 2,91 para 2,94 ms nas 192 observações com junta distante ou luz espessa. Os intervalos de tempo por lote se sobrepuseram nos três grupos.
+
+Ao conferir a continuação da saída da luz, em oito rodadas alternadas após aquecimento, a média passou de 2,28 para 2,29 ms por observação na matriz de 180 casos, de 2,82 para 2,86 ms em 200 observações com diferentes contrastes de junta e de 3,05 para 3,14 ms em 192 observações com saída em etapas. Houve sobreposição dos tempos dos lotes em todos os grupos.

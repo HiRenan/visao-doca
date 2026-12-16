@@ -55,7 +55,7 @@ requer_video = unittest.skipUnless(
 class TestEvidencia(unittest.TestCase):
     VAO = [[0, 0], [1, 0], [1, 1], [0, 1]]
 
-    def medir(self, imagens):
+    def medir(self, imagens, vao=None):
         from cenas_docas import gravar
 
         with tempfile.TemporaryDirectory() as pasta:
@@ -65,7 +65,7 @@ class TestEvidencia(unittest.TestCase):
             dados = json.loads(EXEMPLO.read_bytes())
             vista = dados["calibracao"]["cam-1"]
             vista["area_util"] = [0, 0, 1, 1]
-            vista["docas"]["d1"]["vao"] = self.VAO
+            vista["docas"]["d1"]["vao"] = vao or self.VAO
             config.write_text(json.dumps(dados), encoding="utf-8")
             gravar(entrada, imagens)
             resposta = executar(entrada, "--camera", "cam-1", "--config", config, "--saida", saida)
@@ -73,9 +73,216 @@ class TestEvidencia(unittest.TestCase):
             meta, *quadros, resumo = map(json.loads, saida.read_bytes().splitlines())
         duracao = len(imagens) * 3000
         self.assertEqual(meta["metadados"]["duracao_pts"], duracao)
-        self.assertEqual([q["pts"] for q in quadros], list(range(0, duracao, 3000)))
+        self.assertEqual(meta["metadados"]["escala_pts"], 30000)
+        self.assertEqual(meta["metadados"]["primeiro_pts"], 0)
+        self.assertEqual([(q["pts"], q["pts_original"], q["tempo_s"]) for q in quadros],
+                         [(pts, pts, pts / 30000) for pts in range(0, duracao, 3000)])
         self.assertEqual(sum(resumo["estado_pts"].values()), duracao)
         return [q["docas"]["d1"] for q in quadros], resumo
+
+    def conferir_inconclusivo(self, quadros, resumo):
+        duracao = len(quadros) * 3000
+        self.assertEqual(resumo["estado_pts"]["inconclusivo"], duracao)
+        trechos = resumo["intervalos"]
+        self.assertEqual(trechos[0]["limite_inicio"], "arquivo")
+        self.assertEqual(trechos[-1]["limite_fim"], "arquivo")
+        fim = 0
+        for trecho in trechos:
+            self.assertEqual(trecho["inicio_pts"], fim)
+            self.assertGreater(trecho["fim_pts"], fim)
+            fim = trecho["fim_pts"]
+            self.assertEqual(trecho["porta"], "inconclusiva")
+            for campo in ("veiculo", "inicio_porta_pts", "confirmacao_porta_pts",
+                          "confirmacao_veiculo_pts"):
+                self.assertIsNone(trecho[campo])
+        self.assertEqual(fim, duracao)
+        for quadro in quadros:
+            self.assertEqual(quadro["candidato"]["porta"], "inconclusiva")
+            self.assertIsNone(quadro["candidato"]["veiculo"])
+            self.assertFalse(quadro["medidas"]["painel"]["bases_y"])
+
+    def test_marcas_proximas_nao_confirmam_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, marcas_proximas
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                imagens = []
+                for _, marca, luz, par, afastadas in marcas_proximas(vao):
+                    imagens.extend([marca] * 10 + [par] * 10 + [marca] * 10)
+                    imagens.extend([luz] * 10 + [afastadas] * 10)
+                self.conferir_inconclusivo(*self.medir(imagens, vao))
+
+    def test_transicao_interna_em_dois_passos_nao_confirma_fechamento(self):
+        from cenas_docas import RETO, transicao_interna
+
+        for refletida in (False, True):
+            with self.subTest(refletida=refletida):
+                fixa, par = transicao_interna(RETO, refletida=refletida)
+                imagens = [fixa] * 10 + [par] * 10 + [fixa] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
+    def test_volta_do_patamar_nao_confirma_fechamento_com_marca_vizinha(self):
+        from cenas_docas import RETO, marcas_no_patamar
+
+        for tipo, antes, depois in marcas_no_patamar(RETO):
+            with self.subTest(tipo=tipo):
+                imagens = [antes] * 10 + [depois] * 10 + [antes] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
+    def test_volta_do_patamar_nao_confirma_fechamento_ao_prolongar_a_luz(self):
+        from cenas_docas import RETO, luz_em_dois_saltos
+
+        for saida in ((11, 11, 11), (11, 10, 9)):
+            with self.subTest(saida=saida):
+                curta = luz_em_dois_saltos(RETO, saida[:2])
+                longa = luz_em_dois_saltos(RETO, saida)
+                imagens = [curta] * 10 + [longa] * 10 + [curta] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
+    def test_volta_do_patamar_nao_confirma_fechamento_com_pico_na_ponta(self):
+        from cenas_docas import RETO, luz_com_pico_na_ponta
+
+        luz, pico = luz_com_pico_na_ponta(RETO)
+        imagens = [luz] * 10 + [pico] * 10 + [luz] * 10
+        self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
+    def conferir_fechamento_continuo(self, quadros, resumo):
+        self.assertEqual(resumo["estado_pts"]["fechada"], 90000)
+        for quadro in quadros:
+            self.assertEqual(quadro["candidato"]["porta"], "fechada")
+            self.assertIsNone(quadro["candidato"]["veiculo"])
+        self.assertEqual(len(resumo["intervalos"]), 1)
+        trecho = resumo["intervalos"][0]
+        self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (0, 90000))
+        self.assertEqual((trecho["porta"], trecho["veiculo"]), ("fechada", None))
+        self.assertEqual(trecho["inicio_porta_pts"], 0)
+        self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
+        self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
+    def test_volta_do_patamar_preserva_fechamento_com_junta_distante(self):
+        from cenas_docas import RETO, base_com_junta_distante
+
+        normal, realce = base_com_junta_distante(RETO)
+        _, mesmo_tom = base_com_junta_distante(RETO, contraste=26)
+        for caso, antes in (("realce temporário", normal), ("junta variável", mesmo_tom),
+                            ("realce e junta fixos", realce)):
+            with self.subTest(caso=caso):
+                imagens = [antes] * 10 + [realce] * 10 + [antes] * 10
+                self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
+
+    def test_volta_do_patamar_preserva_fechamento_ao_suavizar_segunda_junta(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        _, direta = base_com_junta_distante(RETO)
+        pintar_faixa(direta, RETO, 0, 94, 100, 96, 86)
+        suave = direta.copy()
+        pintar_faixa(suave, RETO, 0, 94, 100, 95, 93)
+        imagens = [direta] * 10 + [suave] * 10 + [direta] * 10
+        self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
+
+    def test_transicao_interna_preserva_fechamento_com_sombra(self):
+        from cenas_docas import RETO, base_suavizada
+
+        base, sombra = base_suavizada(RETO)
+        imagens = [base] * 10 + [sombra] * 10 + [base] * 10
+        self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
+
+    def test_marcas_na_borda_da_base_nao_confirmam_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, marcas_na_borda
+
+        for vao in (RETO, INCLINADO):
+            for sinal in (-1, 1):
+                with self.subTest(vao=vao, sinal=sinal):
+                    isolada, par = marcas_na_borda(vao, sinal)
+                    imagens = [isolada] * 10 + [par] * 10 + [isolada] * 10
+                    self.conferir_inconclusivo(*self.medir(imagens, vao))
+
+    def test_apoio_da_base_parcial_nao_confirma_fechamento(self):
+        from cenas_docas import INCLINADO, RETO, apoios_parciais
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                imagens = []
+                for _, _, original, alterada in apoios_parciais(vao):
+                    imagens.extend([original] * 10 + [alterada] * 10 + [original] * 10)
+                self.conferir_inconclusivo(*self.medir(imagens, vao))
+
+    def test_apoio_da_base_completa_com_luz_ou_fechamento_temporario(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                _, fechada = par_com_faixa("fechada", vao)
+                iluminada = fechada.copy()
+                pintar_faixa(iluminada, vao, 15, 85, 85, 87, 130)
+                _, risco = par_com_faixa("sem base", vao)
+                pintar_faixa(risco, vao, 0, 91, 100, 92, 74)
+                completa = risco.copy()
+                pintar_faixa(completa, vao, 0, 91, 100, 93, 74)
+                self.assertEqual(completa.tobytes(), fechada.tobytes())
+                imagens = [fechada] * 10 + [iluminada] * 10 + [fechada] * 10
+                imagens.extend([risco] * 10 + [completa] * 10 + [risco] * 10)
+                quadros, resumo = self.medir(imagens, vao)
+                self.assertEqual(resumo["estado_pts"]["fechada"], 120000)
+                self.assertEqual(resumo["estado_pts"]["inconclusivo"], 60000)
+                for i, quadro in enumerate(quadros):
+                    porta = "fechada" if i < 30 or 40 <= i < 50 else "inconclusiva"
+                    self.assertEqual(quadro["candidato"]["porta"], porta)
+                    self.assertIsNone(quadro["candidato"]["veiculo"])
+                self.assertEqual([(t["inicio_pts"], t["fim_pts"], t["inicio_porta_pts"],
+                                   t["confirmacao_porta_pts"]) for t in resumo["intervalos"]],
+                                 [(0, 90000, 0, 15000), (90000, 120000, None, None),
+                                  (120000, 150000, 120000, 135000), (150000, 180000, None, None)])
+                for trecho in resumo["intervalos"]:
+                    self.assertIsNone(trecho["veiculo"])
+                    self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
+    def test_marca_no_painel_nao_confirma_porta_nem_veiculo(self):
+        from cenas_docas import marcas_no_painel
+
+        for tipo, vao, original, alterada in marcas_no_painel():
+            with self.subTest(tipo=tipo, vao=vao):
+                quadros, resumo = self.medir([original] * 10 + [alterada] * 10 + [original] * 10, vao)
+                self.conferir_inconclusivo(quadros, resumo)
+                for quadro in quadros:
+                    candidato = quadro["candidato"]
+                    painel = quadro["medidas"]["painel"]
+                    if tipo == "conflito":
+                        self.assertIn("Conflito", candidato["motivo"])
+                        self.assertEqual(painel["juntas_y"], [11, 23, 35, 48])
+                    elif tipo == "sem base":
+                        self.assertIn("sem fechamento", candidato["motivo"])
+                    else:
+                        self.assertFalse(painel["juntas_y"])
+
+    def test_faixa_clara_nao_interrompe_fechamento_nem_confirma_abertura(self):
+        from cenas_docas import RETO, par_com_faixa
+
+        for tipo, porta, veiculo, estado in (
+            ("fechada", "fechada", None, "fechada"),
+            ("conflito", "inconclusiva", None, "inconclusivo"),
+            ("sem base", "inconclusiva", None, "inconclusivo"),
+            ("livre", "aberta", False, "aberta_sem_veiculo"),
+        ):
+            with self.subTest(tipo=tipo):
+                normal, realce = par_com_faixa(tipo)
+                quadros, resumo = self.medir([normal] * 10 + [realce] * 10 + [normal] * 10, RETO)
+                for quadro in quadros:
+                    candidato = quadro["candidato"]
+                    self.assertEqual((candidato["porta"], candidato["veiculo"]), (porta, veiculo))
+                    if tipo == "conflito":
+                        self.assertIn("Conflito", candidato["motivo"])
+                self.assertEqual(len(resumo["intervalos"]), 1)
+                trecho = resumo["intervalos"][0]
+                self.assertEqual((trecho["porta"], trecho["veiculo"]), (porta, veiculo))
+                self.assertEqual(trecho["estado"], estado)
+                self.assertEqual(resumo["estado_pts"][estado], 90000)
+                self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (0, 90000))
+                self.assertEqual((trecho["limite_inicio"], trecho["limite_fim"]), ("arquivo", "arquivo"))
+                visivel = porta != "inconclusiva"
+                self.assertEqual(trecho["inicio_porta_pts"], 0 if visivel else None)
+                self.assertEqual(trecho["confirmacao_porta_pts"], 15000 if visivel else None)
+                self.assertEqual(trecho["confirmacao_veiculo_pts"], 15000 if veiculo is not None else None)
 
     def conferir_abertura_sem_contexto(self, imagens):
         quadros, resumo = self.medir(imagens)

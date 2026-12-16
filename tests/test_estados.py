@@ -114,6 +114,440 @@ def analisar(imagem, vao):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestSinais(unittest.TestCase):
+    def test_marcas_proximas_nao_compartilham_contraste_ou_espessura(self):
+        from cenas_docas import INCLINADO, RETO, marcas_proximas
+
+        for vao, polaridade in product((RETO, INCLINADO), (-1, 1)):
+            for tipo, marca, luz, par, afastadas in marcas_proximas(vao, polaridade):
+                for caso, imagem in (("marca", marca), ("luz", luz), ("afastadas", afastadas), ("par", par)):
+                    with self.subTest(vao=vao, polaridade=polaridade, tipo=tipo, caso=caso):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertIn("sem fechamento", leitura.motivo)
+                        painel = medidas["painel"]
+                        self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+                        self.assertFalse(painel["bases_y"])
+                        self.assertFalse(painel["base_continua"])
+
+    def test_transicao_interna_em_dois_passos_separa_as_marcas(self):
+        from cenas_docas import INCLINADO, RETO, transicao_interna
+
+        casos = product((RETO, INCLINADO), (-1, 1), (False, True), (6, 7, 8, 14))
+        for vao, sinal, refletida, passo in casos:
+            with self.subTest(vao=vao, sinal=sinal, refletida=refletida, passo=passo):
+                _, par = transicao_interna(vao, sinal, refletida, passo)
+                leitura, medidas = analisar(par, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+
+    def test_volta_do_patamar_nao_soma_a_marca_vizinha(self):
+        from cenas_docas import INCLINADO, RETO, marcas_no_patamar
+
+        for vao, sinal, refletida in product((RETO, INCLINADO), (-1, 1), (False, True)):
+            for tipo, antes, depois in marcas_no_patamar(vao, sinal, refletida):
+                with self.subTest(vao=vao, sinal=sinal, refletida=refletida, tipo=tipo):
+                    for imagem in (antes, depois):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertFalse(medidas["painel"]["bases_y"])
+
+    def test_volta_do_patamar_nao_usa_a_saida_intermediaria_da_luz(self):
+        from cenas_docas import RETO, luz_em_dois_saltos
+
+        for saida, sem in product(((11, 11, 11), (11, 10, 9)), (None, "fixa", "central", "variavel")):
+            for sinal, refletida in product((-1, 1), (False, True)):
+                with self.subTest(saida=saida, sem=sem, sinal=sinal, refletida=refletida):
+                    imagem = luz_em_dois_saltos(RETO, saida, sinal, refletida, sem)
+                    leitura, medidas = analisar(imagem, RETO)
+                    self.assertEqual(leitura[:2], ("inconclusiva", None))
+                    self.assertFalse(medidas["painel"]["bases_y"])
+
+    def test_volta_do_patamar_acompanha_a_luz_ate_a_ultima_amostra(self):
+        from cenas_docas import RETO, luz_em_dois_saltos, pintar_faixa
+
+        # O fundo só reaparece em 96. O que há depois da grade é irrelevante.
+        imagem = luz_em_dois_saltos(RETO, (11,) * 5)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        pintar_faixa(imagem, RETO, 0, 97, 100, 100, 255)
+        self.assertEqual(analisar(imagem, RETO), (leitura, medidas))
+
+        # A queda de 111 até 97 passa por 107 sem se sustentar ali.
+        pintar_faixa(imagem, RETO, 0, 96, 100, 97, 97)
+        self.assertEqual(analisar(imagem, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_volta_do_patamar_separa_outra_marca_apos_a_saida_da_luz(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        # Com brilho -12, o gradiente de 10 é exato nas duas polaridades.
+        casos = (
+            (14, 14, 0, "fechada"),
+            (7, 14, 0, "fechada"),
+            (7, 7, 0, "inconclusiva"),
+            (4, 10, -12, "fechada"),
+            (4, 9, -12, "inconclusiva"),
+        )
+        for sinal, refletida in product((-1, 1), (False, True)):
+            _, base = base_com_junta_distante(RETO, polaridade=sinal, refletida=refletida)
+            y = 74 if refletida else 94
+            inicio = y + 1 if refletida else y
+            for entrada, contraste, brilho, porta in casos:
+                with self.subTest(sinal=sinal, refletida=refletida, entrada=entrada, contraste=contraste):
+                    imagem = base.copy()
+                    pintar_faixa(imagem, RETO, 0, y, 100, y + 2, 100 - sinal * contraste)
+                    pintar_faixa(imagem, RETO, 0, inicio, 100, inicio + 1, 100 - sinal * entrada)
+                    leitura, medidas = analisar(imagem.point(lambda v: v + brilho), RETO)
+                    self.assertEqual(leitura[:2], (porta, None))
+                    self.assertEqual(medidas["painel"]["bases_y"], [87] if porta == "fechada" else [])
+
+        # Uma nova subida também separa o reflexo do retorno anterior.
+        _, reflexo = base_com_junta_distante(RETO)
+        pintar_faixa(reflexo, RETO, 0, 94, 100, 95, 115)
+        pintar_faixa(reflexo, RETO, 0, 95, 100, 97, 93)
+        self.assertEqual(analisar(reflexo, RETO)[0][:2], ("fechada", None))
+
+    def test_volta_do_patamar_exige_retorno_da_segunda_junta_suavizada(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        _, imagem = base_com_junta_distante(RETO)
+        pintar_faixa(imagem, RETO, 0, 94, 100, 95, 93)
+        pintar_faixa(imagem, RETO, 0, 95, 100, 96, 86)
+        # Em 96 a queda pode continuar plana, subir só 7 ou chegar a
+        # outra luz. Só o fundo em 100 comprova a volta na última célula.
+        for tom in (86, 93, 114, 100):
+            with self.subTest(tom=tom):
+                pintar_faixa(imagem, RETO, 0, 96, 100, 97, tom)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("fechada" if tom == 100 else "inconclusiva", None))
+                ruido = imagem.copy()
+                pintar_faixa(ruido, RETO, 0, 97, 100, 100, 255)
+                self.assertEqual(analisar(ruido, RETO), (leitura, medidas))
+
+    def test_volta_do_patamar_separa_retorno_suavizado_de_luz_distante(self):
+        from cenas_docas import RETO, base_com_junta_distante, luz_em_dois_saltos, pintar_faixa
+
+        # A entrada começa na ponta da busca. A queda e a volta de 14
+        # níveis ocupam dois passos cada, todos visíveis na grade.
+        _, junta = base_com_junta_distante(RETO, refletida=True)
+        for y, tom in ((75, 93), (74, 86), (73, 93)):
+            pintar_faixa(junta, RETO, 0, y, 100, y + 1, tom)
+        self.assertEqual(analisar(junta, RETO)[0][:2], ("fechada", None))
+
+        # A luz desce por 107, 100 e 96. Após uma ou duas células em
+        # 100, um pico isolado em 111 não comprova a volta ao fundo.
+        luz = luz_em_dois_saltos(RETO, (7, 7, 7), refletida=True)
+        pintar_faixa(luz, RETO, 0, 79, 100, 80, 96)
+        for y in (76, 77):
+            with self.subTest(y=y):
+                pico = luz.copy()
+                pintar_faixa(pico, RETO, 0, y, 100, y + 1, 111)
+                self.assertEqual(analisar(pico, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_volta_do_patamar_confere_o_pico_na_ponta_da_busca(self):
+        from cenas_docas import RETO, luz_com_pico_na_ponta, pintar_faixa
+
+        for sinal in (-1, 1):
+            luz, pico = luz_com_pico_na_ponta(RETO, sinal)
+            # A volta pode terminar em 72. Só a célula 71 confere o
+            # apoio desse pico. Uma volta que começa em 71 chega tarde.
+            casos = ((luz, ()), (luz, (73,)), (pico, ()), (pico, (70,)), (luz, (71, 70)))
+            for imagem, linhas in casos:
+                with self.subTest(sinal=sinal, pico=imagem is pico, linhas=linhas):
+                    teste = imagem.copy()
+                    for y in linhas:
+                        pintar_faixa(teste, RETO, 0, y, 100, y + 1, 100 + sinal * 11)
+                    leitura, medidas = analisar(teste, RETO)
+                    self.assertEqual(leitura[:2], ("inconclusiva", None))
+                    self.assertEqual(medidas["painel"]["apoio_base"], [0, 0, 0])
+
+            pintar_faixa(pico, RETO, 0, 71, 100, 72, 100 + sinal * 11)
+            self.assertEqual(analisar(pico, RETO)[0][:2], ("fechada", None))
+
+    def test_volta_do_patamar_preserva_base_com_junta_distante_na_janela(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        # A volta de 10 + 10 + 6 chega ao fundo antes da junta.
+        for contraste, sinal, refletida in product((0, 14, 26), (-1, 1), (False, True)):
+            with self.subTest(contraste=contraste, sinal=sinal, refletida=refletida):
+                _, imagem = base_com_junta_distante(RETO, contraste, sinal, refletida)
+                if refletida:
+                    pintar_faixa(imagem, RETO, 0, 93, 100, 94, 100 + sinal)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("fechada", None))
+                self.assertEqual(medidas["painel"]["bases_y"], [87])
+                self.assertEqual(medidas["painel"]["apoio_base"], [1, 1, 1])
+
+    def test_volta_do_patamar_exige_fundo_antes_da_inversao(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        # A volta chega ao fundo em 92. Duas células ainda não cobrem
+        # um gradiente completo, mesmo com mais fundo depois da junta.
+        for y, porta in ((94, "inconclusiva"), (95, "fechada")):
+            with self.subTest(y=y):
+                _, imagem = base_com_junta_distante(RETO, contraste=0, refletida=True)
+                pintar_faixa(imagem, RETO, 0, y, 100, y + 2, 86)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], (porta, None))
+
+    def test_volta_do_patamar_nao_confunde_luz_espessa_com_fundo(self):
+        from cenas_docas import RETO, pintar_faixa, transicao_interna
+
+        # A luz dura sete células. O fundo pode variar entre os dois lados.
+        for sinal, fundo, luz in product((-1, 1), (0, -2), (14, 11)):
+            with self.subTest(sinal=sinal, fundo=fundo, luz=luz):
+                _, imagem = transicao_interna(RETO, sinal)
+                tom = 100 + sinal * fundo
+                pintar_faixa(imagem, RETO, 0, 76, 100, 85, tom)
+                pintar_faixa(imagem, RETO, 0, 77, 100, 84, tom + sinal * luz)
+                pintar_faixa(imagem, RETO, 0, 81, 100, 82, tom + sinal * (luz - 1))
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+
+                # Na outra borda, a saída de 118 para 107 ainda não
+                # alcançou o fundo 100. O contraste da faixa continua 18.
+                pintar_faixa(imagem, RETO, 0, 89, 100, 91, 100 + sinal * 18)
+                pintar_faixa(imagem, RETO, 0, 91, 100, 92, 100 + sinal * 7)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_volta_do_patamar_confere_o_fundo_do_lado_da_marca(self):
+        from cenas_docas import RETO, pintar_faixa, transicao_interna
+
+        # A saída do risco volta a 98. O fundo da outra borda vale 100.
+        _, risco = transicao_interna(RETO)
+        pintar_faixa(risco, RETO, 0, 82, 100, 85, 98)
+        pintar_faixa(risco, RETO, 0, 83, 100, 84, 109)
+        self.assertEqual(analisar(risco, RETO)[0][:2], ("inconclusiva", None))
+
+        # A inversão de 7 + 7 termina na última amostra válida, em 96.
+        _, suave = transicao_interna(RETO, refletida=True)
+        pintar_faixa(suave, RETO, 0, 93, 100, 95, 114)
+        pintar_faixa(suave, RETO, 0, 95, 100, 96, 107)
+        self.assertEqual(analisar(suave, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_transicao_interna_preserva_base_suavizada_com_sombra(self):
+        from cenas_docas import INCLINADO, RETO, base_suavizada, pintar_faixa
+
+        for vao, sinal in product((RETO, INCLINADO), (-1, 1)):
+            base, sombra = base_suavizada(vao, sinal)
+            luz = base.copy()
+            pintar_faixa(luz, vao, 0, 86, 100, 88, 100 + sinal * 14)
+            deslocada = base.copy()
+            pintar_faixa(deslocada, vao, 0, 87, 100, 89, 100 + sinal * 14)
+            for caso, imagem in (("base", base), ("sombra", sombra), ("luz", luz), ("deslocada", deslocada)):
+                with self.subTest(vao=vao, sinal=sinal, caso=caso):
+                    leitura, medidas = analisar(imagem, vao)
+                    self.assertEqual(leitura[:2], ("fechada", None))
+                    self.assertTrue(medidas["painel"]["base_continua"])
+
+    def test_marcas_na_borda_da_base_consideram_os_dois_extremos(self):
+        from cenas_docas import INCLINADO, RETO, marcas_na_borda, pintar_faixa
+
+        # A última dupla reflete a de 83–90 junto ao fim da grade útil.
+        faixas = ((81, 87, 90), (82, 87, 90), (83, 87, 90), (84, 87, 90), (83, 90, 93), (89, 91, 96))
+        for vao, sinal, faixa in product((RETO, INCLINADO), (-1, 1), faixas):
+            with self.subTest(vao=vao, sinal=sinal, faixa=faixa):
+                _, par = marcas_na_borda(vao, sinal, *faixa)
+                leitura, medidas = analisar(par, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+                # Distribua cada borda externa por dois passos de sete níveis.
+                inicio, _, fim = faixa
+                pintar_faixa(par, vao, 0, inicio, 100, inicio + 1, 100 + sinal * 7)
+                pintar_faixa(par, vao, 0, fim - 1, 100, fim, 100 - sinal * 7)
+                self.assertEqual(analisar(par, vao)[0][:2], ("inconclusiva", None))
+
+    def test_marcas_na_borda_da_base_ignoram_junta_distante(self):
+        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+
+        # A base suavizada volta ao fundo. A junta em 74 fica longe da entrada.
+        _, imagem = par_com_faixa("sem base", RETO)
+        for y, tom in enumerate((86, 74, 93), start=91):
+            pintar_faixa(imagem, RETO, 0, y, 100, y + 1, tom)
+        self.assertEqual(analisar(imagem, RETO)[0][:2], ("fechada", None))
+
+    def test_marcas_proximas_preservam_uma_borda_suavizada(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao, sinal, y in product((RETO, INCLINADO), (-1, 1), (91, 94)):
+            with self.subTest(vao=vao, sinal=sinal, y=y):
+                _, imagem = par_com_faixa("sem base", vao)
+                # Uma transição de 26 níveis distribuída por dois passos.
+                pintar_faixa(imagem, vao, 0, y, 100, y + 1, 100 + sinal * 14)
+                pintar_faixa(imagem, vao, 0, y + 1, 100, 100, 100 + sinal * 26)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertEqual(leitura[:2], ("fechada", None))
+                self.assertTrue(medidas["painel"]["base_continua"])
+
+    def test_apoio_da_base_exige_contraste_e_espessura_na_mesma_faixa(self):
+        from cenas_docas import INCLINADO, RETO, apoios_parciais, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            for tipo, marca, original, alterada in apoios_parciais(vao):
+                with self.subTest(vao=vao, tipo=tipo, marca=marca):
+                    for imagem in (original, alterada):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        painel = medidas["painel"]
+                        self.assertFalse(painel["bases_y"])
+                        self.assertFalse(painel["base_continua"])
+                        if tipo == "sem base":
+                            self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+
+            for tom in (112, 118):
+                _, imagem = par_com_faixa("sem base", vao)
+                pintar_faixa(imagem, vao, 0, 85, 100, 87, tom)
+                self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+                # A sombra fica a um nível do corte, mas há outra faixa distinta.
+                pintar_faixa(imagem, vao, 0, 92, 100, 94, 77)
+                self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+            _, fechada = par_com_faixa("fechada", vao)
+            pintar_faixa(fechada, vao, 15, 85, 85, 87, 130)
+            leitura, medidas = analisar(fechada, vao)
+            self.assertEqual(leitura[:2], ("fechada", None))
+            self.assertEqual(medidas["painel"]["bases_y"], [91])
+
+    def test_apoio_da_base_insuficiente_nao_libera_abertura_em_conflito(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao, tipo in product((RETO, INCLINADO), ("duvida", "conflito")):
+            with self.subTest(vao=vao, tipo=tipo):
+                _, imagem = par_com_faixa(tipo, vao)
+                if tipo == "conflito":
+                    pintar_faixa(imagem, vao, 30, 7, 70, 50, 100)
+                for y in ((91,) if tipo == "conflito" else (10, 24, 37, 47)):
+                    pintar_faixa(imagem, vao, 0, y, 100, y + 1, 74)
+                    pintar_faixa(imagem, vao, 20, y, 80, y + 2, 74)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertTrue(medidas["par_principal_valido"])
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertIn("Conflito", leitura.motivo)
+
+    def test_marca_no_painel_preserva_juntas_fortes_e_nao_cria_base(self):
+        import numpy as np
+        from cenas_docas import marcas_no_painel
+
+        for tipo, vao, original, alterada in marcas_no_painel():
+            with self.subTest(tipo=tipo, vao=vao):
+                tons = np.asarray(original)[:, :, 0]
+                marca = tons != np.asarray(alterada)[:, :, 0]
+                self.assertTrue(marca.any())
+                self.assertFalse(np.isin(tons[marca], [60, 74]).any())
+                antes, sinais = analisar(original, vao)
+                depois, medidas = analisar(alterada, vao)
+                self.assertEqual(antes[:2], ("inconclusiva", None))
+                self.assertEqual(depois, antes)
+                painel = medidas["painel"]
+                self.assertFalse(painel["base_continua"])
+                for chave in ("juntas_y", "juntas_laterais_y", "bases_y"):
+                    self.assertEqual(painel[chave], sinais["painel"][chave])
+                if tipo == "conflito":
+                    self.assertEqual(painel["juntas_y"], [11, 23, 35, 48])
+                    self.assertEqual(painel["juntas_laterais_y"], [11, 23, 35, 48, 61, 74])
+                    self.assertIn("Conflito", depois.motivo)
+
+    def test_marca_no_painel_com_centro_oculto_preserva_laterais_e_base(self):
+        from cenas_docas import INCLINADO, RETO, par_com_faixa, pintar_faixa
+
+        for vao in (RETO, INCLINADO):
+            with self.subTest(vao=vao):
+                _, imagem = par_com_faixa("fechada", vao, contraste=40)
+                pintar_faixa(imagem, vao, 0, 55, 100, 85, 100)
+                pintar_faixa(imagem, vao, 0, 40, 100, 44, 72)
+                pintar_faixa(imagem, vao, 32, 20, 68, 81, 176)
+                leitura, medidas = analisar(imagem, vao)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                painel = medidas["painel"]
+                self.assertEqual(painel["juntas_laterais_y"], [11, 23, 35, 48])
+                self.assertEqual(painel["bases_y"], [91])
+
+    def test_marca_no_painel_exige_espessura_e_contraste_na_propria_base(self):
+        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+
+        for altura, tom, fechada in ((1, 60, False), (2, 86, False), (2, 74, True)):
+            with self.subTest(altura=altura, tom=tom):
+                _, imagem = par_com_faixa("sem base", contraste=26)
+                pintar_faixa(imagem, RETO, 0, 90, 100, 90 + altura, tom)
+                leitura, medidas = analisar(imagem, RETO)
+                painel = medidas["painel"]
+                self.assertEqual(painel["juntas_y"], [11, 23, 35, 48, 61, 74])
+                self.assertEqual(painel["base_continua"], fechada)
+                self.assertEqual(bool(painel["bases_y"]), fechada)
+                self.assertEqual(leitura.porta, "fechada" if fechada else "inconclusiva")
+
+    def test_faixa_clara_entre_juntas_preserva_painel_e_conflito(self):
+        import numpy as np
+        from cenas_docas import INCLINADO, RETO, par_com_faixa
+
+        tipos = ("fechada", "sem base", "mascara", "conflito", "livre")
+        casos = product(tipos, (RETO, INCLINADO), (26, 40, 60), (-12, 0, 12))
+        for tipo, vao, contraste, brilho in casos:
+            with self.subTest(tipo=tipo, vao=vao, contraste=contraste, brilho=brilho):
+                normal, realce = par_com_faixa(tipo, vao, contraste, brilho)
+                tons = np.asarray(normal)[:, :, 0]
+                alterados = tons != np.asarray(realce)[:, :, 0]
+                self.assertTrue(alterados.any())
+                self.assertFalse((tons[alterados] == 100 - contraste + brilho).any())
+                antes, original = analisar(normal, vao)
+                depois, medidas = analisar(realce, vao)
+                self.assertEqual(antes[:2], CONTROLES[tipo])
+                self.assertEqual(depois, antes)
+                if tipo == "fechada":
+                    self.assertEqual(len(medidas["painel"]["juntas_y"]), 6)
+                    self.assertTrue(medidas["painel"]["base_continua"])
+                if tipo == "conflito":
+                    self.assertIn("Conflito", depois.motivo)
+                for chave in ("juntas_y", "juntas_laterais_y", "bases_y"):
+                    self.assertEqual(medidas["painel"][chave], original["painel"][chave])
+
+    def test_faixa_clara_so_muda_o_limiar_das_horizontais_do_painel(self):
+        from cenas_docas import RETO, par_com_faixa
+
+        for contraste in (10, 23, 24, 25):
+            with self.subTest(contraste=contraste):
+                _, imagem = par_com_faixa("fechada", contraste=contraste)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura.porta, "fechada" if contraste >= 24 else "inconclusiva")
+                self.assertAlmostEqual(medidas["contraste"], 239 - (100 - contraste), places=4)
+                # Mesmo com juntas visíveis, o contorno e o piso mantêm o limiar do vão.
+                self.assertEqual(medidas["contorno"]["travessas"][1], 0)
+                self.assertEqual(medidas["densidade_bordas"][1], 0)
+
+    def test_faixa_clara_mais_larga_preserva_conflito(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        imagem, _ = par_com_faixa("conflito")
+        # A faixa entre duas juntas ocupa mais de 5% da grade.
+        faixa = [(4, 39), (96, 39), (96, 45), (4, 45)]
+        ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(231,) * 3)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertTrue(medidas["par_principal_valido"])
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertIn("Conflito", leitura.motivo)
+
+    def test_faixa_clara_em_painel_com_iluminacao_desigual(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        # Entre a última junta e a base, o tom sobe de 100 para 103.
+        # O contraste com as juntas é de 23 no restante e de 26 nesse trecho.
+        faixa = [(0, 79), (100, 79), (100, 86), (0, 86)]
+        for imagem in par_com_faixa("fechada", contraste=23):
+            ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(103,) * 3)
+            self.assertEqual(analisar(imagem, RETO)[0].porta, "fechada")
+
+    def test_faixa_clara_e_sombras_finas_nao_bastam_para_fechar_o_vao(self):
+        from PIL import ImageDraw
+        from cenas_docas import RETO, par_com_faixa, projetar
+
+        _, imagem = par_com_faixa("lisa")
+        for y in (10, 24, 37, 47, 91):
+            faixa = [(0, y), (100, y), (100, y + 1), (0, y + 1)]
+            ImageDraw.Draw(imagem).polygon(projetar(RETO, imagem.size, faixa), fill=(74,) * 3)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertEqual(leitura[:2], ("inconclusiva", None))
+        self.assertFalse(medidas["painel"]["base_continua"])
+
     def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
         import numpy as np
         from visao_doca.sinais_doca import obliquas
