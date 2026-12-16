@@ -132,6 +132,25 @@ def ligacoes_externas(vao=RETO, faixa=(65, 67, 40)):
     yield "painel", painel, pintado
 
 
+def faixas_curtas(vao=RETO, altura=2):
+    """Faça a ligação só entre as pontas e depois interrompa o meio da faixa."""
+    for caso, controle, _ in ligacoes_externas(vao):
+        if caso == "painel":
+            continue
+        if caso == "moldura":
+            x, y, fim, tom = 27, 53, 53, 205
+            corte, volta, fundo = 39, 42, 112
+        else:
+            pintar_faixa(controle, vao, 46, 45, 100, 51, 201)
+            x, y, fim, tom = 26, 51, 46, 55
+            corte, volta, fundo = 34, 38, 130
+        inteira = controle.copy()
+        pintar_faixa(inteira, vao, x, y, fim, y + altura, tom)
+        partida = inteira.copy()
+        pintar_faixa(partida, vao, corte, y, volta, y + altura, fundo)
+        yield caso, controle, inteira, partida
+
+
 def marcas_no_painel():
     """Mantenha o realce e varie só uma marca, sem apagar as juntas."""
     for tipo, vao, marca in (

@@ -104,14 +104,25 @@ class TestEvidencia(unittest.TestCase):
                 ])
 
     def test_perspectiva_deslocada_recusa_ligacoes_externas(self):
-        from cenas_docas import RETO, ligacoes_externas
+        from cenas_docas import ligacoes_externas
 
-        for caso, controle, ligada in ligacoes_externas():
+        self.conferir_ligacoes((caso, controle, ligada, controle)
+                               for caso, controle, ligada in ligacoes_externas())
+
+    def test_perspectiva_deslocada_recusa_faixa_curta_entre_as_pontas(self):
+        from cenas_docas import faixas_curtas
+
+        self.conferir_ligacoes(faixas_curtas())
+
+    def conferir_ligacoes(self, casos):
+        from cenas_docas import RETO
+
+        for caso, controle, ligada, final in casos:
             painel = caso == "painel"
             porta = "fechada" if painel else "inconclusiva"
             for taxa in (10, 30):
                 with self.subTest(caso=caso, taxa=taxa):
-                    imagens = [controle] * taxa + [ligada] * taxa + [controle] * taxa
+                    imagens = [controle] * taxa + [ligada] * taxa + [final] * taxa
                     quadros, resumo = self.medir(imagens, RETO, taxa=taxa)
                     for q in quadros:
                         self.assertEqual(q["candidato"]["porta"], porta)

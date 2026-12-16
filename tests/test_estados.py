@@ -638,6 +638,29 @@ class TestSinais(unittest.TestCase):
                 _, _, ligada = next(ligacoes_externas(RETO, faixa))
                 self.assertEqual(analisar(ligada, RETO)[0][:2], ("inconclusiva", None))
 
+    def test_perspectiva_deslocada_recusa_faixa_curta_entre_as_pontas(self):
+        from PIL import ImageOps
+        from cenas_docas import INCLINADO, RETO, faixas_curtas
+
+        for vao, altura, inverter in product((RETO, INCLINADO), (2, 4, 8), (False, True)):
+            for caso, controle, inteira, partida in faixas_curtas(vao, altura):
+                for nome, imagem in (("controle", controle), ("inteira", inteira), ("partida", partida)):
+                    with self.subTest(vao=vao, altura=altura, caso=caso, imagem=nome, inverter=inverter):
+                        if inverter:
+                            imagem = ImageOps.invert(imagem)
+                        leitura, m = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertFalse(m["par_principal_valido"])
+
+    def test_perspectiva_deslocada_preserva_piso_com_realce_distante(self):
+        from cenas_docas import RETO, cena, pintar_faixa
+
+        for tipo, dx in (("livre", -14), ("veiculo", -9)):
+            with self.subTest(tipo=tipo):
+                imagem = cena(tipo, (640, 360), RETO, deslocamento=dx)
+                pintar_faixa(imagem, RETO, 26, 24, 54, 31, 231)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], CONTROLES[tipo])
+
     def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
         import numpy as np
         from visao_doca.sinais_doca import obliquas

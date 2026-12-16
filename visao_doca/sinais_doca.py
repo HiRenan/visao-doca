@@ -515,10 +515,12 @@ def contorno_piso(par, luz, gx, gy, sentido, limiar):
     if not interior.any():
         return None
 
-    # Uma faixa pode ter a mesma borda que o piso. Descarte-a se o
-    # tom interno reaparecer em metade da largura ou mais acima dela.
-    diferenca = luz[fundo + 1, interior] - luz[3:fundo, interior]
-    if ((np.abs(diferenca) < limiar).mean(axis=1) >= 0.5).any():
+    # A primeira linha pode ser uma faixa. Compare os tons acima com
+    # todo o intervalo observado em cada coluna até o fim das laterais.
+    piso = luz[fundo + 1:83, interior]
+    acima = luz[3:fundo, interior]
+    distinto = (piso.min(axis=0) - acima >= limiar) | (acima - piso.max(axis=0) >= limiar)
+    if (distinto.mean(axis=1) <= 0.5).any():
         return None
 
     # Uma travessa pode mudar de polaridade ao cruzar as laterais.
