@@ -50,9 +50,13 @@ O detector de pessoas continua a 2 Hz. Para localizar um gesto entre amostras, a
 
 A revisão cobre do primeiro sinal localizado ao primeiro PTS de retorno à referência. O canto pode citar lateral e base no mesmo episódio. Um novo alcance após o retorno pode produzir outra revisão na mesma visita. Se duas docas explicarem simultaneamente o gesto do mesmo rastro, a análise se abstém. Confira os [critérios de vínculo com a visita](contrato-json.md#ocorrências).
 
-A aquisição da referência pode recomeçar durante a aproximação sem apagar as posições observadas. Já uma lacuna de imagens acima de 0,25 s, perda do rastro ou perda de visibilidade exige uma nova aproximação. A análise de gestos descarta as posições anteriores se a diferença entre o tom máximo e o mínimo no vão ficar abaixo de 24 níveis, se mais de 20% dos pontos estiverem nos extremos de luz (até 4 ou a partir de 251) ou se mais de 8% mudarem em relação à referência. Isso vale mesmo entre duas amostras de pessoa. O descarte afeta só a revisão do gesto e preserva a medição independente das visitas.
+A aquisição da referência pode recomeçar durante a aproximação sem apagar as posições observadas. Já uma lacuna de imagens acima de 0,25 s, perda do rastro ou perda de visibilidade exige uma nova aproximação. A análise verifica a visibilidade em cada quadro, inclusive entre duas amostras de pessoa. O descarte de evidência afeta só a revisão do gesto e preserva a medição independente das visitas.
 
-Essas proporções são hipóteses técnicas. O método pode perder um gesto já em curso no início da gravação, sem retorno, com pouco contraste ou encoberto. Uma sombra ou um objeto com o mesmo percurso junto ao corpo pode gerar uma revisão indevida. A confiança média descreve a limitação de amostrar o corpo e estimar a extensão por contraste.
+- **Rastro.** A janela central tem largura de 20% e altura de 80% da altura estimada da pessoa. Pode incluir a parte abaixo do vão. A cada dois pixels nos dois eixos, a análise mede a média dos canais RGB e descarta 5% dos valores em cada extremo para reduzir o efeito do ruído. Se a amplitude restante ficar abaixo de 24 níveis, interrompe o alcance e descarta as posições anteriores daquele rastro na doca. O mesmo acontece se mais de 80% dos pontos variarem pelo menos 24 níveis entre janelas consecutivas de mesmas dimensões, mesmo que a cobertura tenha contraste. A próxima posição visível inicia outra série.
+- **Vão.** A análise descarta as posições de todos os rastros da doca se a diferença entre o tom máximo e o mínimo no vão ficar abaixo de 24 níveis, se mais de 20% dos pontos estiverem nos extremos de luz (até 4 ou a partir de 251) ou se mais de 8% mudarem em relação à referência.
+- **Mudança distante.** Abaixo desses limites globais, uma mudança separada pode coexistir com outro gesto. A análise ignora um componente se ele permanecer fora da faixa de 18% da altura para cada lado do eixo de todos os corpos visíveis, do topo aos pés, e não ocupar nenhum bloco do último alcance de um gesto em curso. Uma mudança sobre a ponta pode impedir a confirmação do retorno.
+
+Essas proporções são hipóteses técnicas. Uma roupa uniforme ou um deslocamento rápido para fora da janela pode interromper a aproximação. Uma cobertura parcial ou gradual com textura pode passar despercebida. O método pode perder um gesto já em curso no início da gravação, sem retorno ou com pouco contraste. Uma sombra ou um objeto com o mesmo percurso junto ao corpo pode gerar uma revisão indevida. A confiança média descreve a limitação de amostrar o corpo e estimar a extensão por contraste.
 
 #### Conferir os controles sintéticos
 
@@ -74,7 +78,9 @@ A proximidade agrupou dois gestos e sinalizou até a passagem paralela. A sequê
 
 Fora da matriz, a perda de imagem antes do gesto, a alternância de duas manchas separadas e a variação da altura da caixa sobre uma forma estática deixaram de gerar revisões. Uma nova aproximação visível após a perda e um recuo visível durante a mudança de altura continuaram a gerar revisões. Um retângulo que desceu e voltou junto ao tronco ainda gerou um falso aviso, tanto com caixas fornecidas quanto com o detector local.
 
-Em 1.000 quadros RGB de 640 × 360 a 10 Hz com uma doca e um rastro, a mediana de CPU do Python passou de 0,172 s para 0,500 s ao acrescentar a revisão ao fluxo. O custo adicional foi de cerca de 0,33 ms por quadro. O ensaio alternou seis execuções de cada versão depois do aquecimento. A medição em memória exclui inferência, decodificação e gravação do MP4.
+Em 36 variações a 10 e 30 Hz com caixas fornecidas, uma cobertura pequena entre amostras deixou de gerar 18 atribuições indevidas. Os 36 episódios esperados foram preservados, inclusive os da outra pessoa visível e os precedidos de nova aproximação. As visitas permaneceram iguais às dos controles com as mesmas caixas.
+
+Em 1.000 quadros RGB de 640 × 360 a 10 Hz com uma doca e um rastro, a mediana de CPU do Python passou de 0,172 s para 0,539 s ao acrescentar a revisão ao fluxo. O custo adicional foi de cerca de 0,37 ms por quadro. O ensaio alternou seis execuções de cada versão depois do aquecimento. A medição em memória exclui inferência, decodificação e gravação do MP4.
 
 ## Como decidir
 

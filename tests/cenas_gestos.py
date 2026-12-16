@@ -1,6 +1,6 @@
 """Referências desenhadas em pixels do quadro original, sem chamar a análise."""
 
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import ImageDraw, ImageEnhance
 
 from cenas_fluxo import FRENTE, INCLINADA, bloco, fundo
 from cenas_presencas import pessoa
@@ -28,7 +28,7 @@ def faixa(hz=10):
     return Faixa(30000, 36000, list(range(0, 75000, 30000 // hz)), 75000, (640, 360))
 
 
-def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0):
+def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobertura=None):
     base = fundo(INCLINADA if caso == "perspectiva" else FRENTE,
                  "livre" if caso == "direita" else "fechada")
     for pts in tempos.pts:
@@ -77,7 +77,7 @@ def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0):
         if oclusao:
             inicio, fim, tom = oclusao
             if inicio <= instante < fim:
-                imagem = Image.new("RGB", imagem.size, (tom,) * 3)
+                imagem.paste((tom,) * 3, cobertura or (0, 0, *imagem.size))
         yield imagem, pessoas
 
 

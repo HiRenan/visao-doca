@@ -7,6 +7,11 @@ from .gestos import Alcance, BLOCOS_MINIMOS, SEM_VISIBILIDADE
 from .sinais_doca import componentes, menor_borda
 
 
+_DISTANTE = object()
+_CONTRASTE_MINIMO = 24
+_VIZINHANCA = 0.18
+
+
 def mascara(x, y, cantos):
     dentro = np.ones(x.shape, dtype=bool)
     for (a, b), (c, d) in zip(cantos, cantos[1:] + cantos[:1]):
@@ -14,11 +19,35 @@ def mascara(x, y, cantos):
     return dentro
 
 
+def janela(imagem, corpo):
+    # Use o centro da caixa estimada, inclusive a parte abaixo do vão.
+    (x, y), altura = corpo
+    margem = altura / 10
+    esquerda, direita = max(0, round(x - margem)), round(x + margem)
+    topo, base = max(0, round(y - altura + margem)), round(y - margem)
+    trecho = imagem[topo:base:2, esquerda:direita:2]
+    return trecho.sum(axis=2, dtype=np.int16) // 3
+
+
+def sem_visibilidade(luz, anterior):
+    if not luz.size:
+        return True
+    # Uma cobertura com textura pode substituir quase toda a região de uma vez.
+    if anterior is not None and anterior.shape == luz.shape:
+        if (np.abs(luz - anterior) >= _CONTRASTE_MINIMO).mean() > 0.8:
+            return True
+    # Descarte 5% em cada extremo para tolerar ruído de compressão.
+    corte = luz.size // 20
+    tons = np.partition(luz, (corte, -1 - corte), axis=None)
+    return tons[-1 - corte] - tons[corte] < _CONTRASTE_MINIMO
+
+
 class Regiao:
     def __init__(self, vao, t):
         self.tamanho = t.tamanho
         self.referencia = None
         self.estavel = False
+        self.janelas = {}
         cantos = [t.projetar(p) for p in vao]
         originais = [(x * t.quadro[0], y * t.quadro[1]) for x, y in vao]
         self.valida = min(menor_borda(cantos), menor_borda(originais)) >= 64
@@ -37,23 +66,46 @@ class Regiao:
         self.alvo = self.faixas["base"] | self.faixas["esquerda"] | self.faixas["direita"]
         self.area = self.dentro.sum()
 
-    def localizar(self, linhas, colunas, corpos):
+    def ocultos(self, rgb, corpos):
+        """Confira o contraste de cada rastro mesmo sem referência estável no vão."""
+        anteriores, self.janelas = self.janelas, {}
+        if not corpos or not self.valida:
+            return set()
+        largura, altura = self.tamanho
+        imagem = np.frombuffer(rgb, dtype=np.uint8).reshape(altura, largura, 3)
+        perdas = set()
+        for rastro, corpo in corpos.items():
+            luz = janela(imagem, corpo)
+            if sem_visibilidade(luz, anteriores.get(rastro)):
+                perdas.add(rastro)
+            else:
+                self.janelas[rastro] = luz
+        return perdas
+
+    def localizar(self, linhas, colunas, corpos, anteriores):
         """A mesma região conexa precisa chegar ao corpo e à faixa calibrada."""
         x = self.x[linhas, colunas] + 0.5
         y = self.y[linhas, colunas] + 0.5
         alvo = self.alvo[linhas, colunas]
-        if alvo.sum() < 3:
-            return None
         proximos = []
+        junto_ao_corpo = False
         for rastro, ((a, b), altura) in corpos.items():
             if altura <= 0:
                 continue
             # Uma mancha destacada pode recuar junto à pessoa. Exija extensão
             # contínua desde a vizinhança do ponto superior estimado pela caixa.
-            raios = np.hypot((x-a) / altura, (y-b) / altura + 0.7)
-            if raios.min() <= 0.18:
+            dx, dy = (x-a) / altura, (y-b) / altura
+            if ((np.abs(dx) <= _VIZINHANCA) & (dy >= -1) & (dy <= 0)).any():
+                junto_ao_corpo = True
+            raios = np.hypot(dx, dy + 0.7)
+            if raios.min() <= _VIZINHANCA:
                 proximos.append((rastro, altura, raios))
-        if len(proximos) != 1:
+        # Uma mudança separada dos corpos visíveis e dos alcances em curso
+        # não deve interromper outro gesto. Sobreposição não comprova retorno.
+        blocos = frozenset((linhas * self.x.shape[1] + colunas).tolist())
+        if not junto_ao_corpo and all(blocos.isdisjoint(a.blocos) for a in anteriores):
+            return _DISTANTE
+        if len(proximos) != 1 or alvo.sum() < 3:
             return None
         rastro, altura, raios = proximos[0]
         i = np.argmax(raios * alvo)
@@ -62,11 +114,9 @@ class Regiao:
             return None
         nomes = [nome for nome, m in self.faixas.items() if m[linhas[i], colunas[i]]]
         nomes = ["base" if nome == "base" else "lateral " + nome for nome in nomes]
-        # Índices na mesma grade local em todos os quadros da doca.
-        blocos = frozenset((linhas * self.x.shape[1] + colunas).tolist())
         return rastro, Alcance(" e ".join(nomes), (float(x[i]), float(y[i])), blocos)
 
-    def medir(self, rgb, corpos):
+    def medir(self, rgb, corpos, anteriores=()):
         if not corpos or not self.valida:
             self.referencia = None
             return None
@@ -75,37 +125,44 @@ class Regiao:
         r, g, b = imagem[self.recorte].astype(np.int16).transpose(2, 0, 1)
         luz = (r + g + b) // 3
         # Um vão sem contraste também pode estar oculto em tons intermediários.
-        if (not self.area or np.ptp(luz[self.dentro]) < 24
+        if (not self.area or np.ptp(luz[self.dentro]) < _CONTRASTE_MINIMO
                 or (((luz <= 4) | (luz >= 251)) & self.dentro).sum() > 0.20 * self.area):
             self.referencia = None
+            self.janelas.clear()
             return SEM_VISIBILIDADE
         if self.referencia is None:
             self.referencia = luz
             self.estavel = False
             return None
-        mudou = (np.abs(luz - self.referencia) >= 24) & self.dentro
+        mudou = (np.abs(luz - self.referencia) >= _CONTRASTE_MINIMO) & self.dentro
         if mudou.sum() > 0.08 * self.area:
             self.referencia = None
+            self.janelas.clear()
             return SEM_VISIBILIDADE
         # Exija blocos de 2 × 2 para reduzir ruído de compressão.
         pares = mudou[:-1] & mudou[1:]
         blocos = pares[:, :-1] & pares[:, 1:]
-        if blocos.sum() < BLOCOS_MINIMOS:
+        sinais = {}
+        if blocos.sum() >= BLOCOS_MINIMOS:
+            sinais = self.alcances(blocos, corpos, anteriores)
+        if sinais is None:
+            self.referencia = None
+        elif not sinais:
             self.referencia = luz
             self.estavel = True
-            return {}
-        if not self.estavel:
-            self.referencia = None
-            return None
+        return sinais
+
+    def alcances(self, blocos, corpos, anteriores):
         rotulos = componentes(blocos, diagonais=True)
         sinais = {}
         for rotulo in np.flatnonzero(np.bincount(rotulos.ravel()) >= BLOCOS_MINIMOS):
             if rotulo == 0:
                 continue
-            leitura = self.localizar(*np.nonzero(rotulos == rotulo), corpos)
-            if leitura is None or leitura[0] in sinais:
+            leitura = self.localizar(*np.nonzero(rotulos == rotulo), corpos, anteriores)
+            if leitura is _DISTANTE:
+                continue
+            if not self.estavel or leitura is None or leitura[0] in sinais:
                 # Mudança sem localização única. Não confunda a perda com recuo.
-                self.referencia = None
                 return None
             rastro, alcance = leitura
             sinais[rastro] = alcance

@@ -77,6 +77,79 @@ class TestSequencia(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestImagens(unittest.TestCase):
+    def test_oclusao_local_interrompe_so_o_gesto_do_rastro_encoberto(self):
+        from cenas_gestos import faixa
+        from ensaio_gestos import medir
+
+        # A mesma cobertura pode atingir um dos dois corpos ou ficar longe deles.
+        for hz in (10, 30):
+            f = faixa(hz)
+            controle = medir("dupla", f)[0]["presencas"]
+            rastros = {v["id"]: p["rastro_id"] for p in controle for v in p["visitas"]}
+            for x, visiveis in ((288, ["r2"]), (432, ["r1"]), (120, ["r1", "r2"])):
+                area = (x, 166, x + 68, 324)
+                for inicio, fim in ((2, 4), (7, 9), (12, 13), (14, 15)):
+                    for tom in (0, 99, 255):
+                        corte = (inicio, fim, tom)
+                        with self.subTest(hz=hz, area=area, corte=corte):
+                            dados, _ = medir("dupla", f, oclusao=corte, cobertura=area)
+                            self.assertEqual(dados["presencas"], controle)
+                            self.assertCountEqual(
+                                [(rastros[o["visita_id"]], o["inicio_s"] * 10, o["fim_s"] * 10)
+                                 for o in dados["ocorrencias"]],
+                                [(r, 11, 14) for r in visiveis])
+
+    def test_oclusao_local_entre_amostras_exige_nova_aproximacao(self):
+        from cenas_gestos import faixa
+        from ensaio_gestos import medir
+
+        for hz in (10, 30):
+            for atraso, esperado in ((0, []), (10, [(21, 24)])):
+                f = faixa(hz)
+                controle = medir("base", f, atraso=atraso)[0]["presencas"]
+                # Inclua uma cobertura rente à figura. O fundo ao lado continua visível.
+                for area, fim in (((280, 160, 360, 325), 5), ((292, 198, 317, 319), 4)):
+                    for tom in (0, 99, 255):
+                        with self.subTest(hz=hz, area=area, tom=tom, atraso=atraso):
+                            dados, _ = medir("base", f, oclusao=(2, fim, tom), atraso=atraso,
+                                             cobertura=area)
+                            self.assertEqual(dados["presencas"], controle)
+                            self.assertEqual([(o["inicio_s"] * 10, o["fim_s"] * 10)
+                                              for o in dados["ocorrencias"]], esperado)
+
+    def test_mudanca_fora_do_corpo_pode_ocultar_a_ponta_ou_o_vao(self):
+        from ensaio_gestos import medir
+
+        # A mudança pequena no retorno só é distante se também poupar o alcance.
+        for x, quantidade in ((328, 0), (380, 1)):
+            dados, _ = medir("base", oclusao=(14, 15, 99), cobertura=(x, 216, x + 46, 232))
+            self.assertEqual(len(dados["ocorrencias"]), quantidade)
+        # Uma mudança ampla continua interrompendo a aproximação em toda a doca.
+        dados, _ = medir("base", oclusao=(2, 3, 99), cobertura=(100, 64, 226, 209))
+        self.assertEqual(dados["ocorrencias"], [])
+
+    def test_oclusao_com_contraste_e_deslocamento_normal_entre_amostras(self):
+        from PIL import ImageDraw
+        from cenas_fluxo import FRENTE, fundo
+        from cenas_gestos import desenhar
+        from visao_doca.geometria import Transformacao
+        from visao_doca.sinais_gesto import Regiao
+
+        t = Transformacao.criar((640, 360), [0, 0, 1, 1], None)
+        local = Regiao(FRENTE["vao"], t)
+        corpos = {"r1": Corpo((290, 318), 120)}
+        for i in range(6):
+            imagem = fundo(tipo="fechada")
+            desenhar(imagem, 290 + 3*i, 318 - 6*i)
+            if i == 5:
+                corpos["r1"] = Corpo((305, 288), 120)
+            self.assertFalse(local.ocultos(imagem.tobytes(), corpos))
+        desenho = ImageDraw.Draw(imagem)
+        for y in range(160, 300):
+            tom = 96 + 48 * ((y // 8) % 2)
+            desenho.line((280, y, 350, y), fill=(tom,) * 3)
+        self.assertEqual(local.ocultos(imagem.tobytes(), corpos), {"r1"})
+
     def test_perda_entre_amostras_exige_nova_aproximacao_sem_cortar_visitas(self):
         from cenas_gestos import faixa
         from ensaio_gestos import medir

@@ -105,6 +105,11 @@ class Sequencia:
         return {r: self.ativos[r].corpo if r in self.ativos else serie[-1][1]
                 for r, serie in self.historico.items()}
 
+    def interromper(self, rastro):
+        """Só uma nova amostra visível pode iniciar outra aproximação."""
+        del self.historico[rastro]
+        self.ativos.pop(rastro, None)
+
     def medir(self, pts, sinais):
         if sinais is SEM_VISIBILIDADE:
             # A perda pode cair inteira entre duas amostras de pessoa.
@@ -154,5 +159,10 @@ def observar(faixa, t, amostras, quadros, regiao, sequencia):
             sequencia.amostrar(pts, {})
         elif pts in amostras:
             sequencia.amostrar(pts, projetar(t, amostras[pts]))
-        sequencia.medir(pts, regiao.medir(rgb, sequencia.corpos()))
+        corpos = sequencia.corpos()
+        for rastro in regiao.ocultos(rgb, corpos):
+            sequencia.interromper(rastro)
+            del corpos[rastro]
+        anteriores = [g.ultimo for g in sequencia.ativos.values()]
+        sequencia.medir(pts, regiao.medir(rgb, corpos, anteriores))
         yield pts, rgb
