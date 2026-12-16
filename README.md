@@ -8,7 +8,7 @@ O [ensaio de estados das docas em CPU](docs/estados.md) usa controles sintético
 
 O [ensaio de presença por zona](docs/presencas.md) lê o JSONL local de `observar` sem repetir a inferência. O módulo experimental `visao_doca.presencas` estima visitas por rastro temporário, deslocamento em pixels e tempo ocupado por zona, inclusive na mesa. Ainda depende de conferência nas câmeras.
 
-Consulte as [regras de revisão](docs/regras.md) e o [contrato JSON com exemplos sintéticos](docs/contrato-json.md) da futura análise local.
+O [ensaio de fluxo pelo vão](docs/fluxo.md) e as [regras de espera e permanência](docs/regras.md) permitem conferir as decisões em memória com dados sintéticos. Consulte o [contrato JSON com exemplos](docs/contrato-json.md) da futura análise local.
 
 ## Verificar o ambiente
 

@@ -1,6 +1,6 @@
 # Regras de revisão de docas e presenças
 
-Esta especificação orienta a futura análise local em CPU. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado e ainda não aplicam estas regras. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no resultado e no vídeo marcado.
+O ensaio em memória `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no futuro resultado e no vídeo marcado.
 
 | O que revisar | Quando sinalizar |
 | --- | --- |
@@ -31,6 +31,8 @@ Avalie o fluxo pelo vão separadamente do estado da porta.
 Um veículo parado, pessoas andando em paralelo ao vão, movimento junto à mesa e um gesto isolado não comprovam transferência. Se o vão continuar livre para observação, esses movimentos por si só não interrompem a espera. Se puderem esconder uma passagem, registre a incerteza.
 
 ### Pessoas e visitas
+
+Para a permanência, a **área crítica** é a zona `proximidade` fora da `mesa` da mesma doca. A mesa inclui as bordas. Entrar nela interrompe a contagem desse rastro, mesmo que continue dentro de `proximidade`. Ao voltar, a contagem recomeça do zero. Estar apenas na zona `trabalho` não basta. As visitas físicas e as ocupações por zona permanecem inteiras. A mesa de outra doca ou a presença de outra pessoa à mesa não cortam a contagem. A espera da doca independe da ocupação da mesa.
 
 Use um identificador temporário por rastro no vídeo. Registre uma visita desde a primeira posição observada na zona até a saída, a perda de observação ou o fim do arquivo. Meça também passagens breves e visitas à mesa. Diferencie pouco deslocamento, deslocamento claro e movimento inconclusivo conforme a posição do corpo na geometria calibrada. Se só o movimento ficar incerto, preserve a presença ainda visível.
 
@@ -71,11 +73,34 @@ Considere os tempos iniciais e condições observáveis durante todo o trecho, s
 | Passagem de 4 s na área crítica ou 45 s à mesa | Ambas informativas para a pessoa. A doca segue sua própria regra. |
 | Fluxo ambíguo após 31 s de espera elegível, com a porta ainda visível | Aviso confirmado em 30 s e interrompido em 31 s. Mantenha o estado observado da porta. |
 | Duas visitas de 12 s à mesma zona, com saída e retorno observados | Com vínculo seguro, 24 s de presença ativa e nenhum aviso de permanência, mesmo se agrupadas. Se o vínculo for incerto, separe os rastros. |
+| Um rastro por 31 s em proximidade, com pouco movimento, na mesa de 12 a 19 s, porta aberta sem veículo nem operação | A mesa separa dois trechos de 12 s. A ocupação continua em 31 s. Só a doca gera aviso, aos 30 s. |
 | Gesto na base da porta fechada ou mão encoberta durante todo o suposto gesto | Revise apenas o primeiro caso, desde que o movimento esteja localizado. |
 | [Exemplo com ocorrências](exemplos/com-ocorrencias.json) | Aviso de permanência aos 28 s e de espera aos 30 s. O carrinho encerra os dois avisos aos 32 s. A visita continua e há um gesto em `[38, 40)`. |
 | [Exemplo sem ocorrências](exemplos/sem-ocorrencias.json) | A visita de 38 s alcança as duas bordas do arquivo. A obstrução em `[18, 21)` separa 18 s e 17 s de espera. Nenhum trecho confirma aviso. |
 
 Esses casos verificam a interpretação das regras. A acurácia visual em novas cenas exigirá avaliação local com referência humana independente.
+
+### Reproduzir as decisões sem vídeo
+
+Na raiz do projeto, execute com a biblioteca padrão do Python.
+
+```console
+python -B -S -m unittest discover -s tests -p "test_avisos*.py" -v
+```
+
+Nos dois exemplos, os testes passam a `avisos.medir` apenas a doca, a duração, a linha do tempo e as visitas com movimento. A zona `critica` já vem delimitada. Cada visita individual das [presenças por zona](presencas.md) traz a zona física em seu lugar. Se houver PTS, informe `escala_pts` e a duração exata em segundos como `Fraction(duracao_pts, escala_pts)`. A cobertura precisa explicitar os trechos inconclusivos. O ensaio devolve o resumo por doca e os trechos elegíveis, inclusive curtos, em frações de segundo.
+
+Use `avisos.decidir(medidas, espera_doca_s=30, permanencia_s=20)` para variar só os limiares. A confiança média é uma ressalva heurística sobre o vínculo e a visibilidade. Cada aviso reúne os sinais dos intervalos que o sustentam. A saída fica na memória, sem gerar identificadores finais ou avaliar gestos.
+
+No controle da mesa, mantenha os mesmos 45 s de proximidade e acrescente a visita do mesmo rastro à mesa em `[12, 23)`. A confirmação da pessoa passa de 20 s para 43 s. A espera da doca continua confirmada em 30 s. Ao testar um limiar de permanência de 12 s, os dois trechos confirmam avisos separados em 12 e 35 s. A presença e a ocupação da doca continuam com os mesmos 45 s.
+
+### Cruzar as medições locais
+
+Para uma mesma faixa e doca, `operacao.linha_do_tempo(faixa, estados, fluxos)` intercala os limites em PTS dos intervalos de `intervalos.resumir` e do fluxo. As duas séries devem cobrir todo o arquivo. Uma porta inconclusiva impede avaliar a transferência. O inverso não vale. Uma obstrução do vão pode interromper as duas contagens e preservar o estado da porta.
+
+Use `visitas, incertas = operacao.presencas(rastros.medir(observacoes))` e passe as visitas e `deteccoes_incertas=incertas` a `avisos.medir`. A segunda coleção indica por ID de visita quando posição, altura e escore do detector se repetiram exatamente em todas as amostras de um vínculo contínuo, com pelo menos duas leituras. Uma retomada inicia outra comparação. O ensaio preserva as visitas, o movimento e a ocupação, mas se abstém de emitir o aviso de pessoa quando a detecção é incerta.
+
+No controle de 32 s, essa cautela evita um aviso falso sobre um objeto fixo. Se uma pessoa produzir as mesmas leituras, perde-se um aviso válido. Qualquer variação do escore, altura ou posição pode também deixar passar um falso positivo. O controle de posição imóvel com altura variável confirma a permanência em 20 s a 10 e 30 Hz. No ensaio com saída da mesa aos 22 s, o último passo de 42 a 42,1 s ainda conta como presença e o movimento fica inconclusivo. O aviso se confirma exatamente em 42 s.
 
 ## Decisões de negócio em aberto
 
