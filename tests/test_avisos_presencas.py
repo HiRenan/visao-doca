@@ -38,6 +38,25 @@ def medir(faixa, registros, estado=VEICULO):
 
 
 class TestPresencas(unittest.TestCase):
+    def test_trinta_e_um_segundos_com_mesa_entre_doze_e_dezenove(self):
+        faixa = Faixa(1000, 1201, list(range(0, 31000, 100)), 31000)
+        serie = [(t, [pessoa(600 if 12000 <= t < 19000 else 599)]) for t in faixa.pts]
+        registros = observar(serie, faixa)
+        visitas, incertas = presencas(registros)
+        self.assertFalse(incertas)
+        self.assertEqual({v["rastro_id"] for v in visitas}, {"r1"})
+        self.assertEqual({v["zona"]: (v["inicio_s"], v["fim_s"]) for v in visitas},
+                         {"proximidade": (0, 31), "trabalho": (0, 31), "mesa": (12, 19)})
+        medidas = medir(faixa, registros, LIVRE)
+        self.assertEqual(medidas.resumo["espera_s"], 31)
+        self.assertEqual(medidas.resumo["ocupacao_s"], 31)
+        self.assertEqual(medidas.resumo["ocupacao_simultanea_s"], 0)
+        trechos, = medidas.permanencias.values()
+        self.assertEqual([(t.inicio_s, t.fim_s) for t in trechos], [(0, 12), (19, Fraction(309, 10))])
+        aviso, = avisos.decidir(medidas)
+        self.assertEqual((aviso["tipo"], aviso["inicio_s"], aviso["confirmacao_s"], aviso["fim_s"]),
+                         ("espera_doca", 0, 30, 31))
+
     def test_borda_da_mesa_corta_a_contagem_sem_mudar_as_tres_zonas(self):
         faixa = Faixa(1000, 1201, list(range(0, 42100, 100)), 42100)
         serie = [(t, [pessoa(600 if 12000 <= t < 22000 else 599)]) for t in faixa.pts]

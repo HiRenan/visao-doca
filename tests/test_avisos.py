@@ -177,6 +177,13 @@ class TestAvisos(unittest.TestCase):
                 self.assertEqual(tempos(decidir(medidas)), [("espera_doca", None, 0, 30, 45)])
                 self.assertEqual(medidas.resumo["ocupacao_s"], 45)
 
+    def test_duas_partes_de_doze_segundos_separadas_pela_mesa(self):
+        visitas = [visita(0, 31), visita(12, 19, "mesa", nome="v2")]
+        medidas = medir("A", 31, [aberto(0, 31)], visitas)
+        self.assertEqual([(t.inicio_s, t.fim_s) for t in medidas.permanencias["v1"]],
+                         [(0, 12), (19, 31)])
+        self.assertEqual(tempos(decidir(medidas)), [("espera_doca", None, 0, 30, 31)])
+
     def test_sinais_ficam_restritos_ao_trecho_do_aviso(self):
         linha = [dict(aberto(0, 10, veiculo=True), sinais=["Veículo presente."]),
                  dict(aberto(10, 40), sinais=["Veículo ausente."])]

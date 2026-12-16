@@ -73,6 +73,7 @@ Considere os tempos iniciais e condições observáveis durante todo o trecho, s
 | Passagem de 4 s na área crítica ou 45 s à mesa | Ambas informativas para a pessoa. A doca segue sua própria regra. |
 | Fluxo ambíguo após 31 s de espera elegível, com a porta ainda visível | Aviso confirmado em 30 s e interrompido em 31 s. Mantenha o estado observado da porta. |
 | Duas visitas de 12 s à mesma zona, com saída e retorno observados | Com vínculo seguro, 24 s de presença ativa e nenhum aviso de permanência, mesmo se agrupadas. Se o vínculo for incerto, separe os rastros. |
+| Um rastro por 31 s em proximidade, com pouco movimento, na mesa de 12 a 19 s, porta aberta sem veículo nem operação | A mesa separa dois trechos de 12 s. A ocupação continua em 31 s. Só a doca gera aviso, aos 30 s. |
 | Gesto na base da porta fechada ou mão encoberta durante todo o suposto gesto | Revise apenas o primeiro caso, desde que o movimento esteja localizado. |
 | [Exemplo com ocorrências](exemplos/com-ocorrencias.json) | Aviso de permanência aos 28 s e de espera aos 30 s. O carrinho encerra os dois avisos aos 32 s. A visita continua e há um gesto em `[38, 40)`. |
 | [Exemplo sem ocorrências](exemplos/sem-ocorrencias.json) | A visita de 38 s alcança as duas bordas do arquivo. A obstrução em `[18, 21)` separa 18 s e 17 s de espera. Nenhum trecho confirma aviso. |
