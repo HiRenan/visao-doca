@@ -21,7 +21,7 @@ def projetar(vao, tamanho, vertices):
     return [ponto(x, y) for x, y in vertices]
 
 
-def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
+def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50, *, deslocamento=0):
     imagem = Image.new("L", tamanho, fundo)
     desenho = ImageDraw.Draw(imagem)
 
@@ -48,7 +48,7 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
                 y = 13 + (i % 3) * 6
                 bloco(x, y, x + 10, 50, 93)
                 bloco(x + 2, y + 5, x + 6, y + 12, 197)
-        forma(191, (40, 51), (60, 51), (90, 100), (10, 100))
+        forma(191, (40 + deslocamento, 51), (60 + deslocamento, 51), (90, 100), (10, 100))
         if tipo == "passagem":
             forma(62, (27, 39), (42, 39), (47, 96), (19, 96))
             bloco(30, 25, 40, 41, 87)
@@ -62,10 +62,11 @@ def cena(tipo, tamanho=(400, 300), vao=RETO, brilho=0, fundo=50):
         bloco(13, 12, 87, 88, 55)
         bloco(16, 16, 84, 85, 112)
         if tipo != "moldura":
-            bloco(35, 30, 65, 53, 73)
-            forma(179, (35, 53), (65, 53), (84, 85), (16, 85))
+            x0, x1 = 35 + deslocamento, 65 + deslocamento
+            bloco(x0, 30, x1, 53, 73)
+            forma(179, (x0, 53), (x1, 53), (84, 85), (16, 85))
         if tipo == "corredor":
-            forma(179, (35, 53), (65, 53), (93, 100), (7, 100))
+            forma(179, (x0, 53), (x1, 53), (93, 100), (7, 100))
             bloco(0, 86, 100, 100, 179)
         if tipo == "soleira coberta":
             bloco(0, 84, 100, 100, 150)
@@ -90,6 +91,64 @@ def par_com_faixa(tipo, vao=RETO, contraste=26, brilho=0):
 def pintar_faixa(imagem, vao, x, y, u, v, tom):
     vertices = [(x, y), (u, y), (u, v), (x, v)]
     ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, vertices), fill=(tom,) * 3)
+
+
+def ligacoes_externas(vao=RETO, faixa=(65, 67, 40)):
+    """Ligue duas marcas pela faixa transversal, pela moldura ou pelas juntas."""
+    tamanho = (640, 360)
+
+    def pintar(imagem, tom, esquerda, direita):
+        desenho = ImageDraw.Draw(imagem)
+        for pontos in (esquerda, direita):
+            desenho.polygon(projetar(vao, tamanho, pontos), fill=(tom,) * 3)
+
+    def marcas(imagem):
+        pintar(imagem, 201, [(0, 51), (26, 51), (10, 100), (0, 100)],
+               [(46, 51), (100, 51), (100, 100), (90, 100)])
+
+    for caso in ("base", "detalhes"):
+        lisa = cena("lisa", tamanho, vao)
+        marcas(lisa)
+        if caso == "base":
+            pintar_faixa(lisa, vao, 0, 91, 100, 93, 60)
+        else:
+            for x in (10, 45, 80):
+                pintar_faixa(lisa, vao, x, 15, x + 8, 35, 75)
+        ligada = lisa.copy()
+        inicio, fim, tom = faixa
+        pintar_faixa(ligada, vao, 0, inicio, 100, fim, tom)
+        yield caso, lisa, ligada
+
+    moldura = cena("moldura", tamanho, vao).point(lambda v: 100 if v == 130 else v)
+    pintar(moldura, 80, [(16, 53), (25, 53), (16, 85)], [(55, 53), (84, 53), (84, 85)])
+    cortada = moldura.copy()
+    pintar_faixa(cortada, vao, 48, 0, 52, 22, 112)
+    yield "moldura", cortada, moldura
+
+    painel = cena("fechada", tamanho, vao)
+    pintado = painel.copy()
+    marcas(pintado)
+    pintar_faixa(pintado, vao, 0, 91, 100, 93, 60)
+    yield "painel", painel, pintado
+
+
+def faixas_curtas(vao=RETO, altura=2):
+    """Faça a ligação só entre as pontas e depois interrompa o meio da faixa."""
+    for caso, controle, _ in ligacoes_externas(vao):
+        if caso == "painel":
+            continue
+        if caso == "moldura":
+            x, y, fim, tom = 27, 53, 53, 205
+            corte, volta, fundo = 39, 42, 112
+        else:
+            pintar_faixa(controle, vao, 46, 45, 100, 51, 201)
+            x, y, fim, tom = 26, 51, 46, 55
+            corte, volta, fundo = 34, 38, 130
+        inteira = controle.copy()
+        pintar_faixa(inteira, vao, x, y, fim, y + altura, tom)
+        partida = inteira.copy()
+        pintar_faixa(partida, vao, corte, y, volta, y + altura, fundo)
+        yield caso, controle, inteira, partida
 
 
 def marcas_no_painel():

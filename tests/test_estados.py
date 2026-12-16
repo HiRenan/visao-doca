@@ -548,6 +548,119 @@ class TestSinais(unittest.TestCase):
         self.assertEqual(leitura[:2], ("inconclusiva", None))
         self.assertFalse(medidas["painel"]["base_continua"])
 
+    def test_perspectiva_deslocada_exige_apoio_em_cada_lateral(self):
+        from cenas_docas import INCLINADO, RETO, cena
+
+        for tipo, distancia in (("livre", 14), ("veiculo", 9), ("duvida", 14), ("soleira coberta", 9)):
+            for vao, dx in product((RETO, INCLINADO), (-distancia, distancia)):
+                with self.subTest(tipo=tipo, vao=vao, dx=dx):
+                    imagem = cena(tipo, (640, 360), vao, deslocamento=dx)
+                    leitura, m = analisar(imagem, vao)
+                    self.assertEqual(leitura[:2], CONTROLES[tipo])
+                    self.assertTrue(m["par_principal_valido"])
+                    self.assertGreaterEqual(m["direita"]["x82"] - m["esquerda"]["x82"], 40)
+                    for lado in ("esquerda", "direita"):
+                        self.assertGreaterEqual(m[lado]["apoio"], 22 / 27)
+                        if tipo == "livre":
+                            self.assertGreaterEqual(m[lado]["apoio_base"], 0.75)
+
+    def test_perspectiva_deslocada_nao_une_marcas_ou_objetos(self):
+        from PIL import ImageDraw
+        from cenas_docas import INCLINADO, RETO, cena, pintar_faixa, projetar
+
+        for vao in (RETO, INCLINADO):
+            def faixa(imagem, topo, base):
+                pontos = [(topo, 51), (topo + 4, 51), (base + 4, 100), (base, 100)]
+                ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, pontos), fill=(201,) * 3)
+
+            for tipo in ("fechada", "lisa", "sem base"):
+                imagem = cena(tipo, (640, 360), vao)
+                faixa(imagem, 46, 90)
+                with self.subTest(vao=vao, tipo=tipo):
+                    leitura, m = analisar(imagem, vao)
+                    self.assertNotEqual(leitura.porta, "aberta")
+                    self.assertFalse(m["par_principal_valido"])
+                # Uma junta quase vertical, uma segunda faixa ou duas marcas
+                # ligadas ao fundo por um traço transversal.
+                for topo, ligar in ((12, False), (24, False), (24, True)):
+                    duas = imagem.copy()
+                    faixa(duas, topo, 10)
+                    if ligar:
+                        pintar_faixa(duas, vao, topo, 50, 50, 52, 201)
+                    with self.subTest(vao=vao, tipo=tipo, topo=topo, ligar=ligar):
+                        leitura, m = analisar(duas, vao)
+                        self.assertNotEqual(leitura.porta, "aberta")
+                        self.assertFalse(m["par_principal_valido"])
+
+            for tipo in ("passagem", "conflito", "reflexo"):
+                for dx in (-14, 14):
+                    with self.subTest(vao=vao, tipo=tipo, dx=dx):
+                        imagem = cena(tipo, (640, 360), vao, deslocamento=dx)
+                        self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+
+    def test_perspectiva_deslocada_recusa_junta_quase_vertical(self):
+        from PIL import ImageDraw
+        from cenas_docas import INCLINADO, RETO, cena, pintar_faixa, projetar
+
+        for vao in (RETO, INCLINADO):
+            imagem = cena("lisa", (640, 360), vao)
+            forma = [(20, 51), (46, 51), (90, 100), (10, 100)]
+            ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, forma), fill=(201,) * 3)
+            pintar_faixa(imagem, vao, 0, 91, 100, 93, 60)
+            self.assertEqual(analisar(imagem, vao)[0][:2], ("inconclusiva", None))
+
+    def test_perspectiva_deslocada_recusa_ligacoes_externas(self):
+        from PIL import ImageOps
+        from cenas_docas import INCLINADO, RETO, ligacoes_externas
+
+        for vao, faixa, inverter in (
+            (RETO, (65, 67, 40), False), (INCLINADO, (73, 74, 40), False),
+            (RETO, (53, 56, 40), True),
+        ):
+            for caso, controle, ligada in ligacoes_externas(vao, faixa):
+                porta = "fechada" if caso == "painel" else "inconclusiva"
+                for nome, imagem in (("controle", controle), ("ligada", ligada)):
+                    with self.subTest(vao=vao, faixa=faixa, caso=caso, imagem=nome):
+                        if inverter:
+                            imagem = ImageOps.mirror(ImageOps.invert(imagem))
+                        leitura, m = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], (porta, None))
+                        self.assertFalse(m["par_principal_valido"])
+                        self.assertLess(min(m[lado]["apoio"] for lado in ("esquerda", "direita")), 0.8)
+
+    def test_perspectiva_deslocada_recusa_faixa_no_fundo(self):
+        from cenas_docas import RETO, ligacoes_externas
+
+        # A faixa pode se confundir com as marcas ou trocar de polaridade
+        # ao passar do interior para o exterior de cada lateral.
+        for faixa in ((37, 51, 200), (15, 51, 170), (15, 51, 242)):
+            with self.subTest(faixa=faixa):
+                _, _, ligada = next(ligacoes_externas(RETO, faixa))
+                self.assertEqual(analisar(ligada, RETO)[0][:2], ("inconclusiva", None))
+
+    def test_perspectiva_deslocada_recusa_faixa_curta_entre_as_pontas(self):
+        from PIL import ImageOps
+        from cenas_docas import INCLINADO, RETO, faixas_curtas
+
+        for vao, altura, inverter in product((RETO, INCLINADO), (2, 4, 8), (False, True)):
+            for caso, controle, inteira, partida in faixas_curtas(vao, altura):
+                for nome, imagem in (("controle", controle), ("inteira", inteira), ("partida", partida)):
+                    with self.subTest(vao=vao, altura=altura, caso=caso, imagem=nome, inverter=inverter):
+                        if inverter:
+                            imagem = ImageOps.invert(imagem)
+                        leitura, m = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertFalse(m["par_principal_valido"])
+
+    def test_perspectiva_deslocada_preserva_piso_com_realce_distante(self):
+        from cenas_docas import RETO, cena, pintar_faixa
+
+        for tipo, dx in (("livre", -14), ("veiculo", -9)):
+            with self.subTest(tipo=tipo):
+                imagem = cena(tipo, (640, 360), RETO, deslocamento=dx)
+                pintar_faixa(imagem, RETO, 26, 24, 54, 31, 231)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], CONTROLES[tipo])
+
     def test_obliquas_preservam_pares_validos_e_apoios_das_retas(self):
         import numpy as np
         from visao_doca.sinais_doca import obliquas
