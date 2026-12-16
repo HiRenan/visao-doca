@@ -105,25 +105,23 @@ FILTRO = (
 )
 
 
-def gerar_video(origem: Path, destino: Path, video_id: str) -> float:
-    fonte = inspecionar(origem)
+def codificacao(fonte, destino, video_id):
     escala = str(fonte.escala)
     ultimo = fonte.pts[-1]
     # Sem reordenação, o MP4 usa a diferença entre PTS consecutivos.
     # Para o último quadro não há PTS seguinte e o encoder pode estimar errado.
     duracao = rf"setts=duration=if(eq(PTS\,{ultimo})\,{fonte.duracao - ultimo}\,DURATION)"
-    executar("ffmpeg", [
-        "-nostdin", "-n", "-xerror", "-err_detect", "explode",
-        "-protocol_whitelist", "file", "-f", "mov", "-i", str(origem),
-        "-map", "0:V:0", "-map_metadata", "-1", "-map_metadata:s:v", "-1",
+    return [
+        "-map_metadata", "-1", "-map_metadata:s:v", "-1",
         "-map_chapters", "-1", "-metadata", f"title={video_id}",
-        "-vf", FILTRO, "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
+        "-fps_mode", "passthrough", "-enc_time_base:v", f"1:{escala}",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18",
         "-bf", "0", "-bsf:v", duracao,
         "-video_track_timescale", escala, "-movie_timescale", escala, str(destino),
-    ], "Falha ao decodificar ou gravar o vídeo. Confira o MP4, o espaço livre e o suporte "
-       "do FFmpeg a drawtext e libx264.")
+    ]
 
+
+def conferir_copia(fonte, destino):
     copia = inspecionar(destino)
     if (
         copia.inicio != 0
@@ -132,4 +130,57 @@ def gerar_video(origem: Path, destino: Path, video_id: str) -> float:
         or abs(copia.duracao - fonte.duracao) > 1
     ):
         raise ErroProcessamento("A cópia não preservou os quadros ou a duração do vídeo.")
+
+
+def gerar_video(origem: Path, destino: Path, video_id: str) -> float:
+    fonte = inspecionar(origem)
+    executar("ffmpeg", [
+        "-nostdin", "-n", "-xerror", "-err_detect", "explode",
+        "-protocol_whitelist", "file", "-f", "mov", "-i", str(origem),
+        "-map", "0:V:0", "-vf", FILTRO, *codificacao(fonte, destino, video_id),
+    ], "Falha ao decodificar ou gravar o vídeo. Confira o MP4, o espaço livre e o suporte "
+       "do FFmpeg a drawtext e libx264.")
+    conferir_copia(fonte, destino)
     return fonte.duracao / fonte.escala
+
+
+def anotar(origem, destino, fonte, video_id, tamanho, camadas):
+    """Sobreponha uma camada RGBA por quadro sem converter a fonte em taxa fixa."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise ErroProcessamento("ffmpeg ausente no PATH. Execute python -m visao_doca verificar.")
+    largura, altura = tamanho
+    # Na janela [N*D, (N+1)*D) só existe a camada N e um quadro da fonte.
+    # overlay mantém o PTS desse quadro. Remova o deslocamento antes de codificar.
+    d = fonte.duracao
+    if d * len(fonte.pts) >= 2**53:
+        raise ErroProcessamento("A escala e a duração excedem a precisão da composição do vídeo.")
+    filtro = (
+        f"[0:V:0]setpts=PTS-STARTPTS+N*{d},pad={largura}:{altura}[base];"
+        f"[1:v]settb=1/{fonte.escala},setpts=N*{d}[camada];"
+        f"[base][camada]overlay,setpts=PTS-N*{d}[video]"
+    )
+    comando = [
+        ffmpeg, "-v", "error", "-nostdin", "-n", "-xerror", "-err_detect", "explode",
+        "-protocol_whitelist", "file", "-f", "mov", "-noautorotate", "-i", str(origem),
+        "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{largura}x{altura}",
+        "-framerate", "1", "-i", "pipe:0", "-filter_complex", filtro,
+        "-map", "[video]", *codificacao(fonte, destino, video_id),
+    ]
+    falha = "Falha ao compor o MP4 anotado. Confira o FFmpeg, o vídeo e o espaço livre."
+    try:
+        with subprocess.Popen(comando, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as processo:
+            try:
+                for _, camada in zip(fonte.pts, camadas, strict=True):
+                    if len(camada) != largura * altura * 4:
+                        raise ErroProcessamento("Tamanho inesperado da camada de anotação.")
+                    processo.stdin.write(camada)
+                processo.stdin.close()
+                if processo.wait():
+                    raise ErroProcessamento(falha)
+            finally:
+                if processo.poll() is None:
+                    processo.kill()
+    except (OSError, ValueError):
+        raise ErroProcessamento(falha) from None
+    conferir_copia(fonte, destino)
