@@ -85,6 +85,41 @@ class TestSequencia(unittest.TestCase):
                                           Episodio("A", "r2", "base", 1300, 1600)])
                     self.assertCountEqual(seq.episodios, esperados)
 
+    def test_perda_veta_o_bloco_em_disputa_so_naquele_quadro(self):
+        ponta = Alcance("base", (330, 225), frozenset(range(8)))
+        curto = Alcance("base", (350, 232), frozenset(range(20, 28)))
+        pico = curto._replace(ponta=(328, 232))
+        perdas = {"ausente": {}, "vínculo": {"a": (Corpo((304, 288), 120), False)},
+                  "salto": {"a": (Corpo((304, 307), 120), True)}, "oculto": None}
+        for perda, amostra in perdas.items():
+            for inicio in (False, True):
+                with self.subTest(perda=perda, inicio=inicio):
+                    seq = Sequencia("A", 1000)
+                    for pts, y in ((0, 318), (500, 288), (1000, 288)):
+                        seq.amostrar(pts, {"a": (Corpo((304, y), 120), pts > 0),
+                                           "b": (Corpo((386, y), 120), pts > 0)})
+                    t = 1400 if amostra is None else 1500
+                    seq.medir(t - 300, {"a": ponta})
+                    seq.medir(t - 200, {"a": ponta._replace(ponta=(350, 241))})
+                    seq.medir(t - 100, {"a": ponta} if inicio else {"a": ponta, "b": curto})
+                    if amostra is None:
+                        seq.interromper("a")
+                    else:
+                        seq.amostrar(t, {**amostra, "b": (Corpo((386, 288), 120), True)})
+                    # Um bloco da ponta de a fica no início ou no pico de b.
+                    disputa = (curto if inicio else pico)._replace(blocos=curto.blocos | {7})
+                    seq.medir(t, {"b": disputa})
+                    if inicio:
+                        seq.medir(t + 50, {"b": pico})
+                    seq.medir(t + 100, {"b": curto})
+                    seq.medir(t + 200, {})
+                    # Após um quadro livre, o mesmo bloco pode sustentar outro gesto.
+                    seq.medir(t + 300, {"b": curto._replace(blocos=disputa.blocos)})
+                    seq.medir(t + 400, {"b": pico})
+                    seq.medir(t + 500, {"b": curto})
+                    seq.medir(t + 600, {})
+                    self.assertEqual(seq.episodios, [Episodio("A", "b", "base", t + 300, t + 600)])
+
     def test_contem_toda_a_acao_sem_dividir_visitas_ou_afetar_avisos(self):
         faixa = Faixa(30000, 1300, [], 1350000)
         linhas = {"A": [aberto(0, 45)], "B": [aberto(0, 45)]}

@@ -85,10 +85,13 @@ class Sequencia:
         self.escala = escala
         self.historico = {}
         self.ativos = {}
+        self._blocos_anteriores = {}
         self.episodios = []
 
     def amostrar(self, pts, pessoas):
         """Cada amostra substitui a anterior, inclusive quando faltam pessoas."""
+        if not pessoas:
+            self._blocos_anteriores.clear()
         historico = {}
         for rastro, (corpo, continuo) in pessoas.items():
             serie = self.historico.get(rastro, []) if continuo else []
@@ -118,16 +121,19 @@ class Sequencia:
         # Adquirir uma referência interrompe o alcance, mas preserva a aproximação.
         if sinais is None:
             self.ativos.clear()
+            self._blocos_anteriores.clear()
             return
         disputados = set()
-        for rastro in sorted(self.ativos.keys() - sinais.keys()):
-            gesto = self.ativos.pop(rastro)
-            # Se outro sinal ainda ocupa o alcance que sumiu, não há evidência
-            # de retorno desse rastro nem de extensão do outro.
+        for rastro, blocos in sorted(self._blocos_anteriores.items()):
+            if rastro in self.ativos and rastro in sinais:
+                continue
+            # A perda da caixa ou da visibilidade já pode ter removido o gesto.
+            # Seus blocos ainda vetam um sinal em disputa neste quadro.
+            gesto = self.ativos.pop(rastro, None)
             for outro, alcance in sinais.items():
-                if not gesto.ultimo.blocos.isdisjoint(alcance.blocos):
+                if not blocos.isdisjoint(alcance.blocos):
                     disputados.update((rastro, outro))
-            if rastro not in disputados and gesto.completo():
+            if gesto and rastro not in disputados and gesto.completo():
                 self.episodios.append(Episodio(self.doca, rastro, gesto.maior.regiao,
                                                gesto.inicio, pts))
         for rastro, alcance in sinais.items():
@@ -145,6 +151,7 @@ class Sequencia:
                    and dist(c.pe, alcance.ponta) - perto >= 0.12 * c.altura
                    for p, c in serie[:-1]):
                 self.ativos[rastro] = Gesto(pts, corpo, alcance, alcance, alcance)
+        self._blocos_anteriores = {r: g.ultimo.blocos for r, g in self.ativos.items()}
 
 
 def projetar(t, amostra):
