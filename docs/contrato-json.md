@@ -1,6 +1,6 @@
 # Resultado por vídeo · contrato JSON 1.0
 
-Especificação para a futura análise local em CPU, conforme as [regras de revisão](regras.md). A CLI atual verifica o ambiente e gera um vídeo com relógio e este JSON sem análise visual, com estado e fluxo inconclusivos por toda a duração.
+O comando [`processar` com modelo](../README.md#processar-com-análise-visual) aplica as [regras de revisão](regras.md) de espera e permanência em CPU. Sem modelo, estado e fluxo ficam inconclusivos por toda a duração. A interação no exemplo serve para conferir a apresentação de um gesto já descrito.
 
 Comece pelos exemplos completos. Em [42 s com ocorrências](exemplos/com-ocorrencias.json), há dois avisos e uma interação para revisão. Em [38 s sem ocorrências](exemplos/sem-ocorrencias.json), a visita continua visível enquanto uma obstrução interrompe as contagens.
 
@@ -59,6 +59,10 @@ Cada visita tem `id` único entre todas as visitas do vídeo, os dois tempos, os
 
 Para a mesma combinação de doca, zona e rastro, as visitas não se sobrepõem, mesmo entre grupos. A pausa entre visitas consecutivas é `início seguinte − fim anterior`. Agrupe as visitas quando houver vínculo seguro, saída e retorno observados e pausa positiva menor ou igual ao valor de `pausa_entre_visitas_s`. Uma pausa maior, uma lacuna na observação do rastro ou o parâmetro nulo separam os grupos. Mesmo agrupadas, as visitas conservam seus limites e contagens independentes. A pausa nunca entra em `duracao_ativa_s`.
 
+### Das zonas físicas para o resultado
+
+Na análise, `mesa` mantém toda a visita à mesa. A zona informativa `circulacao` corresponde a toda a área física `trabalho`, inclusive em repouso e nas sobreposições. A zona `critica` corresponde a `proximidade` fora da mesa da mesma doca e do mesmo rastro. A mesa inclui a borda. O recorte separa as visitas críticas e seus movimentos. Os [diagnósticos físicos](presencas.md) preservam as visitas originais. O tempo de uma visita continua a ser medido mesmo quando uma detecção incerta impede o aviso.
+
 ## Ocorrências
 
 Registre uma ocorrência por trecho contínuo que satisfaz a regra, mesmo se estiver truncado. Uma mudança na linha do tempo que preserve todas as condições da regra não divide o trecho. Os trechos informativos ficam nas linhas do tempo e nas visitas.
@@ -105,6 +109,8 @@ Os demais campos de `resumo` também são números. Some as durações dos trech
 | `ocupacao_simultanea_s` | Parte de `ocupacao_s` com pelo menos dois rastros distintos ao mesmo tempo. |
 
 Estado, fluxo e ocupação medem aspectos diferentes. Não some esses totais entre si. No exemplo sem ocorrências, os mesmos 3 s são inconclusivos tanto para o estado quanto para o fluxo. Os 35 s de espera vêm de dois trechos separados. No exemplo com ocorrências, as visitas duram 34 s e 18 s, com 18 s em comum. A ocupação é `34 + 18 − 18 = 34 s`. Um mesmo rastro em duas zonas conta uma vez por instante na doca.
+
+Para obter o pico por doca, use `visao_doca.resultado.picos(dados)` com o objeto JSON lido. Em cada instante de entrada ou saída, aplique todas as mudanças daquele instante e conte os IDs distintos com ao menos uma visita ativa na doca. O maior valor é o pico, zero sem visitas. Os exemplos de 42 e 38 s têm picos de 2 e 1. Para conferir a maior permanência por zona no resumo do vídeo, tome o maior `fim_s − inicio_s` das visitas naquela doca e zona, inclusive sem avisos.
 
 ## Conferência no vídeo marcado
 
