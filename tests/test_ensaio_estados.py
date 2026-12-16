@@ -163,6 +163,16 @@ class TestEvidencia(unittest.TestCase):
                 imagens = [antes] * 10 + [realce] * 10 + [antes] * 10
                 self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
 
+    def test_volta_do_patamar_preserva_fechamento_ao_suavizar_segunda_junta(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        _, direta = base_com_junta_distante(RETO)
+        pintar_faixa(direta, RETO, 0, 94, 100, 96, 86)
+        suave = direta.copy()
+        pintar_faixa(suave, RETO, 0, 94, 100, 95, 93)
+        imagens = [direta] * 10 + [suave] * 10 + [direta] * 10
+        self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
+
     def test_transicao_interna_preserva_fechamento_com_sombra(self):
         from cenas_docas import RETO, base_suavizada
 

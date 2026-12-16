@@ -159,12 +159,15 @@ def bordas_base(luz, gy, pares):
     def contexto(a, b, sentido, *, acima):
         # Percorra cada lado a partir do passo comum, sem incluí-lo.
         # Oriente a luz para que a volta do patamar seja sempre decrescente.
-        niveis = luz[a:b + 1]
+        # Acima ainda há uma célula para completar a queda e duas para
+        # ver a volta. Só os passos dentro da busca podem iniciar bordas.
         duplas = gy[a + 1:b] * sentido
         if acima:
-            niveis, duplas = niveis[::-1], duplas[::-1]
-        niveis = niveis * (-sentido if acima else sentido)
-        passos = np.diff(niveis, axis=0)
+            niveis = luz[a - 3:b + 1][::-1] * -sentido
+            duplas = duplas[::-1]
+        else:
+            niveis = luz[a:b + 1] * sentido
+        passos = np.diff(niveis[:b - a + 1], axis=0)
         return niveis, passos, duplas, extremos(-passos, -duplas)
 
     def fundo_sustentado(distancia, inversao, oposto, salto):
@@ -175,8 +178,12 @@ def bordas_base(luz, gy, pares):
         apos = np.logical_or.accumulate(saidas, axis=0)
         primeiras = apos.copy()
         primeiras[3:] &= ~apos[:-3]
-        contrastes = salto + (niveis[1:] - niveis[0])
+        perfil = salto + (niveis[1:] - niveis[0])
+        contrastes = perfil[:len(saidas)]
         referencia = np.min(contrastes, axis=0, where=primeiras, initial=np.inf)
+
+        def no_fundo(valores):
+            return (valores >= limiar) & (np.abs(valores - referencia) < _GRADIENTE_MINIMO)
 
         # A saída pode continuar depois de um trecho plano. Só separe
         # outra queda se a luz já voltou à ponta externa do gradiente
@@ -184,15 +191,28 @@ def bordas_base(luz, gy, pares):
         minimo = np.minimum.accumulate(np.where(apos, contrastes, np.inf), axis=0)
         ponta = contrastes[0]
         voltou = apos & (contrastes <= ponta) & (contrastes >= limiar)
-        nova_queda = np.logical_or.accumulate(voltou, axis=0) & (ponta - contrastes >= _GRADIENTE_MINIMO)
+        alcancou = np.logical_or.accumulate(voltou, axis=0)
+        nova_queda = alcancou & (ponta - contrastes >= _GRADIENTE_MINIMO)
+
+        # Fundo, entrada, vale e volta em um ou dois passos. Um pico
+        # isolado que já perde o contraste na célula seguinte não basta.
+        antes, vale = perfil[:-3], perfil[2:-1]
+        volta = no_fundo(perfil[3:])
+        volta[:-1] &= perfil[4:] >= limiar
+        depois = np.where(volta, perfil[3:], -np.inf)
+        depois[:-1] = np.maximum(depois[:-1], depois[1:])
+        suave = no_fundo(antes) & (np.minimum(antes, depois) - vale >= _GRADIENTE_MINIMO)
+        # Delimite a nova queda desde a entrada, uma célula antes do vale.
+        n = min(len(suave), len(nova_queda) - 1)
+        nova_queda[1:n + 1] |= alcancou[:n] & suave[:n]
+
         outra_marca = nova_queda | (contrastes - minimo >= _GRADIENTE_MINIMO)
         retorno = apos & ~np.logical_or.accumulate(outra_marca, axis=0)
         insuficiente = (retorno & (contrastes < limiar)).any(axis=0)
 
         # Uma luz espessa também pode ter tom estável. Exija o mesmo
         # fundo antes da inversão, com contraste suficiente nos dois lados.
-        apoio = (distancia >= limiar) & (np.abs(distancia - referencia) < _GRADIENTE_MINIMO)
-        apoio &= ~np.logical_or.accumulate(inversao, axis=0)
+        apoio = no_fundo(distancia) & ~np.logical_or.accumulate(inversao, axis=0)
         sustentado = (apoio[:-2] & apoio[1:-1] & apoio[2:]).any(axis=0)
         return saidas[:-2].any(axis=0) & (referencia >= limiar) & ~insuficiente & sustentado
 
@@ -213,7 +233,7 @@ def bordas_base(luz, gy, pares):
             primeiro = -np.sum(passos[1:], axis=0, where=patamar[:-1])
             # A inversão deve chegar a um tom distinto dos dois extremos.
             # Se a volta já se sustentou no fundo, a inversão é de outra faixa.
-            distancia = niveis[0] - niveis[1:]
+            distancia = niveis[0] - niveis[1:len(passos) + 1]
             fundo = (distancia >= _GRADIENTE_MINIMO) & (total - distancia >= _GRADIENTE_MINIMO)
             inversao = extremos(passos, duplas) & fundo
             vizinha = (primeiro < limiar) & (total - primeiro >= _GRADIENTE_MINIMO) & inversao.any(axis=0)

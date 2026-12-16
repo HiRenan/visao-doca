@@ -179,19 +179,69 @@ class TestSinais(unittest.TestCase):
     def test_volta_do_patamar_separa_outra_marca_apos_a_saida_da_luz(self):
         from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
 
-        # A luz já voltou a 100. Uma segunda junta vai de 100 a 86
-        # também do lado oposto à volta do patamar.
-        for refletida, y in ((False, 94), (True, 74)):
-            with self.subTest(refletida=refletida):
-                _, imagem = base_com_junta_distante(RETO, refletida=refletida)
-                pintar_faixa(imagem, RETO, 0, y, 100, y + 2, 86)
-                self.assertEqual(analisar(imagem, RETO)[0][:2], ("fechada", None))
+        # Com brilho -12, o gradiente de 10 é exato nas duas polaridades.
+        casos = (
+            (14, 14, 0, "fechada"),
+            (7, 14, 0, "fechada"),
+            (7, 7, 0, "inconclusiva"),
+            (4, 10, -12, "fechada"),
+            (4, 9, -12, "inconclusiva"),
+        )
+        for sinal, refletida in product((-1, 1), (False, True)):
+            _, base = base_com_junta_distante(RETO, polaridade=sinal, refletida=refletida)
+            y = 74 if refletida else 94
+            inicio = y + 1 if refletida else y
+            for entrada, contraste, brilho, porta in casos:
+                with self.subTest(sinal=sinal, refletida=refletida, entrada=entrada, contraste=contraste):
+                    imagem = base.copy()
+                    pintar_faixa(imagem, RETO, 0, y, 100, y + 2, 100 - sinal * contraste)
+                    pintar_faixa(imagem, RETO, 0, inicio, 100, inicio + 1, 100 - sinal * entrada)
+                    leitura, medidas = analisar(imagem.point(lambda v: v + brilho), RETO)
+                    self.assertEqual(leitura[:2], (porta, None))
+                    self.assertEqual(medidas["painel"]["bases_y"], [87] if porta == "fechada" else [])
 
         # Uma nova subida também separa o reflexo do retorno anterior.
         _, reflexo = base_com_junta_distante(RETO)
         pintar_faixa(reflexo, RETO, 0, 94, 100, 95, 115)
         pintar_faixa(reflexo, RETO, 0, 95, 100, 97, 93)
         self.assertEqual(analisar(reflexo, RETO)[0][:2], ("fechada", None))
+
+    def test_volta_do_patamar_exige_retorno_da_segunda_junta_suavizada(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        _, imagem = base_com_junta_distante(RETO)
+        pintar_faixa(imagem, RETO, 0, 94, 100, 95, 93)
+        pintar_faixa(imagem, RETO, 0, 95, 100, 96, 86)
+        # Em 96 a queda pode continuar plana, subir só 7 ou chegar a
+        # outra luz. Em nenhum dos três casos se vê o fundo de novo.
+        for tom in (86, 93, 114):
+            with self.subTest(tom=tom):
+                pintar_faixa(imagem, RETO, 0, 96, 100, 97, tom)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                ruido = imagem.copy()
+                pintar_faixa(ruido, RETO, 0, 97, 100, 100, 255)
+                self.assertEqual(analisar(ruido, RETO), (leitura, medidas))
+
+    def test_volta_do_patamar_separa_retorno_suavizado_de_luz_distante(self):
+        from cenas_docas import RETO, base_com_junta_distante, luz_em_dois_saltos, pintar_faixa
+
+        # A entrada começa na ponta da busca. A queda e a volta de 14
+        # níveis ocupam dois passos cada, todos visíveis na grade.
+        _, junta = base_com_junta_distante(RETO, refletida=True)
+        for y, tom in ((75, 93), (74, 86), (73, 93)):
+            pintar_faixa(junta, RETO, 0, y, 100, y + 1, tom)
+        self.assertEqual(analisar(junta, RETO)[0][:2], ("fechada", None))
+
+        # A luz desce por 107, 100 e 96. Após uma ou duas células em
+        # 100, um pico isolado em 111 não comprova a volta ao fundo.
+        luz = luz_em_dois_saltos(RETO, (7, 7, 7), refletida=True)
+        pintar_faixa(luz, RETO, 0, 79, 100, 80, 96)
+        for y in (76, 77):
+            with self.subTest(y=y):
+                pico = luz.copy()
+                pintar_faixa(pico, RETO, 0, y, 100, y + 1, 111)
+                self.assertEqual(analisar(pico, RETO)[0][:2], ("inconclusiva", None))
 
     def test_volta_do_patamar_preserva_base_com_junta_distante_na_janela(self):
         from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
