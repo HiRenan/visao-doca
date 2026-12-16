@@ -1,10 +1,11 @@
-"""Camadas de revisão. Os textos ficam fora da imagem calibrada."""
+"""Camadas de revisão. Só as marcas de localização ficam na imagem calibrada."""
 
 from functools import lru_cache
 from textwrap import wrap
 
 from . import ErroProcessamento
 from .apresentacao import quadros
+from .geometria import faixas
 from .resultado import picos
 from .video import anotar
 
@@ -124,27 +125,62 @@ def painel(t, cenas):
             yield from detalhes(o, True)
 
 
+def rotulo(quadro, a, b, comprimento, reservados):
+    """Aproxime o ID do ponto sem escrever na base do vão ou sobre outro ID."""
+    largura, altura = quadro
+    x = max(2, min(a - comprimento / 2, largura - comprimento - 2))
+    faixas_y = [(topo, fim) for esquerda, topo, direita, fim in reservados
+                if x - 2 <= direita and x + comprimento + 2 >= esquerda]
+    candidatos = []
+    for topo, fim in faixas_y:
+        candidatos.extend((fim + 3, topo - 3 - PASSO))
+    livres = (y for y in candidatos if 0 <= y <= altura - PASSO
+              and all(y > fim or y + PASSO < topo for topo, fim in faixas_y))
+    y = min(livres, key=lambda y: abs(y + PASSO / 2 - b), default=max(0, min(b + 8, altura - PASSO)))
+    reservados.append((x - 2, y, x + comprimento + 2, y + PASSO))
+    return x, y
+
+
 def localizar(desenho, quadro, vista, cenas, pontos, fonte):
     largura, altura = quadro
+    rastros = {}
+    reservados = []
     for numero, (nome, cena) in enumerate(cenas.items(), 1):
-        # Apenas os cantos superiores. A base e o interior do vão ficam livres.
-        cor = DOCA
-        if cena.ocorrencias:
-            cor = REVISAO if cena.ocorrencias[0]["decisao"] == "revisao" else AVISO
-        elif cena.marcadores:
-            cor = MARCADOR
-        for i, (x, y) in enumerate(vista["docas"][nome]["vao"][:2]):
+        # Uma ocorrência sem visita localiza só o vão da própria doca.
+        cores = {o["visita_id"]: MARCADOR for o in cena.marcadores}
+        for o in cena.ocorrencias:
+            cores[o["visita_id"]] = REVISAO if o["decisao"] == "revisao" else AVISO
+        cor = cores.get(None, DOCA)
+        vao = vista["docas"][nome]["vao"]
+        for i, (x, y) in enumerate(vao[:2]):
             a, b = round(x * largura), round(y * altura)
             desenho.line([(a, b+12), (a, b), (a+12*(-1 if i else 1), b)], cor, width=3)
             if not i:
                 texto = f"[{numero}]"
                 desenho.text((min(a, largura - fonte.getlength(texto)), max(0, b-24)),
                              texto, fill=cor, stroke_width=2, stroke_fill=FUNDO, font=fonte)
-        for rastro in {p["rastro_id"] for p, v, m in cena.visitas}:
+        if pontos:
+            xs, ys = zip(*faixas(vao)["base"])
+            reservados.append((min(xs)*largura, min(ys)*altura, max(xs)*largura, max(ys)*altura))
+        for p, v, _ in cena.visitas:
+            rastro = p["rastro_id"]
             if rastro in pontos:
-                x, y = pontos[rastro]
-                a, b = round(x * largura), round(y * altura)
-                desenho.ellipse((a-5, b-5, a+5, b+5), outline=cor, width=2)
+                rastros.setdefault(rastro, DOCA)
+                if v["id"] in cores:
+                    rastros[rastro] = cores[v["id"]]
+
+    # Uma única posição amostrada, mesmo em zonas sobrepostas.
+    centros = {}
+    for rastro, cor in rastros.items():
+        x, y = pontos[rastro]
+        a, b = round(x * largura), round(y * altura)
+        centros[rastro] = a, b
+        circulo = (a-5, b-5, a+5, b+5)
+        reservados.append(circulo)
+        desenho.ellipse(circulo, outline=cor, width=2)
+    for rastro, (a, b) in centros.items():
+        posicao = rotulo(quadro, a, b, fonte.getlength(rastro), reservados)
+        desenho.text(posicao, rastro, fill=rastros[rastro], stroke_width=2, stroke_fill=FUNDO, font=fonte)
 
 
 def gravar(origem, destino, faixa, vista, dados, posicoes):

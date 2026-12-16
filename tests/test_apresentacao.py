@@ -2,7 +2,10 @@ from fractions import Fraction
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import Mock
 
+from cenas_presencas import DOCA
+from visao_doca import anotacao
 from visao_doca.apresentacao import quadros
 from visao_doca.resultado import picos
 from visao_doca.video import Faixa
@@ -73,3 +76,54 @@ class TestApresentacao(unittest.TestCase):
         self.assertEqual(fim["d1"].marcadores, dados["ocorrencias"])
         self.assertFalse(fim["d1"].ocorrencias)
         self.assertFalse(fim["outra"].marcadores or fim["outra"].visitas)
+
+
+class TestLocalizacao(unittest.TestCase):
+    def marcas(self, cenas, pontos):
+        desenho = Mock()
+        fonte = Mock()
+        fonte.getlength.side_effect = lambda texto: 10 * len(texto)
+        vista = {"docas": dict.fromkeys(cenas, DOCA)}
+        anotacao.localizar(desenho, (1000, 500), vista, cenas, pontos, fonte)
+        rotulos = {c.args[1]: (c.args[0], c.kwargs["fill"]) for c in desenho.text.call_args_list}
+        circulos = [(c.args[0], c.kwargs["outline"]) for c in desenho.ellipse.call_args_list]
+        return rotulos, circulos
+
+    def test_aviso_segue_a_visita_mesmo_com_espera_e_zonas_sobrepostas(self):
+        dados = exemplo("com")
+        _, (_, cenas), (_, espera) = quadros(dados, Faixa(1, 0, [0, 28, 30], 42))
+        for cena in (cenas["d1"], espera["d1"]):
+            p, v, m = cena.visitas[0]
+            cena.visitas.append((dict(p, zona="circulacao"), dict(v, id="v3"), m))
+        for quadro, cor in ((cenas, anotacao.DOCA), (espera, anotacao.AVISO)):
+            for x, y in ((300, 500), (500, 300)):
+                rotulos, circulos = self.marcas(quadro, {"r1": (x/1000, .45), "r2": (y/1000, .45)})
+                self.assertEqual(rotulos["[1]"][1], cor)
+                self.assertEqual(len(circulos), 2)
+                for rastro, centro, destaque in (("r1", x, anotacao.AVISO), ("r2", y, anotacao.DOCA)):
+                    (esquerda, topo), tinta = rotulos[rastro]
+                    self.assertEqual(tinta, destaque)
+                    self.assertLessEqual(abs(esquerda - centro), 20)
+                    self.assertGreater(topo, 225)  # fora da base do vão
+                    self.assertIn(((centro-5, 220, centro+5, 230), destaque), circulos)
+        rotulos, circulos = self.marcas(espera, {})
+        self.assertEqual(list(rotulos), ["[1]"])
+        self.assertFalse(circulos)
+
+    def test_revisao_sem_vinculo_e_marcador_pessoal(self):
+        _, (_, cenas) = quadros(exemplo("com"), Faixa(1, 0, [0, 38], 42))
+        cena = cenas["d1"]
+        pontos = {"r1": (.3, .7)}
+        rotulos, _ = self.marcas(cenas, pontos)
+        self.assertEqual(rotulos["r1"][1], anotacao.REVISAO)
+        cena.ocorrencias[0]["visita_id"] = None
+        rotulos, _ = self.marcas(cenas, pontos)
+        self.assertEqual(rotulos["[1]"][1], anotacao.REVISAO)
+        self.assertEqual(rotulos["r1"][1], anotacao.DOCA)
+
+        dados = exemplo("com")
+        dados["ocorrencias"] = [dict(dados["ocorrencias"][1], fim_s=28)]
+        _, (_, cenas) = quadros(dados, Faixa(1, 0, [0, 27], 42))
+        rotulos, _ = self.marcas(cenas, pontos)
+        self.assertEqual(rotulos["r1"][1], anotacao.MARCADOR)
+        self.assertEqual(rotulos["[1]"][1], anotacao.DOCA)

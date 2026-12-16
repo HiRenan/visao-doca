@@ -36,7 +36,9 @@ Use a [calibração da câmera e o YOLOX-S local](docs/observacoes.md), NumPy, O
 
 O resultado contém somente `video.mp4` e `resultado.json`. Confira o título do MP4 contra `video_id`. A cópia silenciosa preserva a cena no referencial da calibração, sem aplicar a rotação dos metadados. As marcas no alto de cada vão correspondem aos números do painel lateral. O painel mostra o instante, a doca, o estado, o fluxo, as visitas e os sinais. Localize um aviso pelo ID e pela confirmação. O marcador de fim localiza uma confirmação sem quadro disponível no restante do episódio. O resumo sob a cena cobre o vídeo inteiro, inclusive em gravações sem aviso.
 
-A porta e o fluxo usam todos os quadros. Para pessoas, o detector recebe a área útil a 2 Hz, com escore mínimo de 0,3 e IoU de 0,45. Os círculos aparecem nas posições amostradas das visitas. Cada transição pode atrasar até o próximo PTS amostrado e uma visita breve pode se perder. Um passo maior que 0,75 s interrompe o vínculo e deixa uma lacuna nos sinais. O aviso de espera exige 30 s contínuos e o de permanência, 20 s. A confiança é heurística. Ainda não há detecção de gestos.
+Cada círculo traz o ID temporário do rastro, o mesmo que aparece ao lado da visita no painel. Procure o círculo apenas nos quadros amostrados. A permanência destaca o rastro da visita indicada. A espera destaca só o vão.
+
+A porta e o fluxo usam todos os quadros. Para pessoas, o detector recebe a área útil a 2 Hz, com escore mínimo de 0,3 e IoU de 0,45. Cada transição pode atrasar até o próximo PTS amostrado e uma visita breve pode se perder. Um passo maior que 0,75 s interrompe o vínculo e deixa uma lacuna nos sinais. O aviso de espera exige 30 s contínuos e o de permanência, 20 s. A confiança é heurística. Ainda não há detecção de gestos.
 
 ### Reproduzir a espera sintética em PowerShell
 

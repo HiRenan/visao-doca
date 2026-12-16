@@ -94,7 +94,7 @@ class ParSintetico(unittest.TestCase):
 
 @unittest.skipUnless(FERRAMENTAS and EXTRAS, "Requer FFmpeg, FFprobe, Pillow e NumPy")
 class TestApresentacaoControlada(ParSintetico):
-    def apresentar(self, dados, quadros):
+    def apresentar(self, dados, quadros, amostras=None):
         from cenas_docas import gravar
         from cenas_fluxo import FRENTE
         from cenas_presencas import DOCA
@@ -102,19 +102,36 @@ class TestApresentacaoControlada(ParSintetico):
         self.destino.mkdir()
         gravar(self.entrada, quadros, taxa=1)
         faixa = video.inspecionar(self.entrada)
-        anotacao.gravar(self.entrada, self.copia, faixa, {"docas": {"d1": DOCA | FRENTE}}, dados, {})
+        pontos = {t * faixa.escala: posicoes for t, posicoes in (amostras or {}).items()}
+        anotacao.gravar(self.entrada, self.copia, faixa, {"docas": {"d1": DOCA | FRENTE}}, dados, pontos)
         self.conferir_tempos(dados)
         self.ler_marcas()
 
     def test_duas_confirmacoes_transferencia_e_revisao_direta(self):
+        import numpy as np
         from cenas_fluxo import fundo
 
-        self.apresentar(exemplo("com"), [fundo()] * 36 + [fundo(tipo="fechada")] * 6)
+        a, b = (.3, .7), (.5, .7)
+        self.apresentar(exemplo("com"), [fundo()] * 36 + [fundo(tipo="fechada")] * 6,
+                        {28: {"r1": a, "r2": b}, 30: {"r1": b, "r2": a}})
         self.assertEqual([self.barras(t, anotacao.AVISO) for t in (27, 28, 29, 30, 31, 32)],
                          [0, 2, 2, 4, 4, 0])
         self.assertEqual([self.barras(t, anotacao.TRANSFERENCIA) for t in (31, 32, 35, 36)],
                          [0, 1, 1, 0])
         self.assertEqual([self.barras(t, anotacao.REVISAO) for t in (37, 38, 39, 40)], [0, 2, 2, 0])
+
+        # Sobre o fundo cinza, o laranja de r1 e o azul de r2 trocam de lado.
+        rgb = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(self.copia), "-vf", "crop=140:12:186:246",
+            "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "pipe:1",
+        ], timeout=30)
+        faixa = np.frombuffer(rgb, dtype=np.uint8).reshape(42, 12, 140, 3).astype(int)
+        cor = faixa[..., 0] - faixa[..., 2]
+        for t, esquerda, direita in ((28, 1, -1), (30, -1, 1)):
+            self.assertGreater(esquerda * cor[t, :, :12].mean(), 15)
+            self.assertGreater(direita * cor[t, :, -12:].mean(), 15)
+        self.assertLess(np.abs(cor[29, :, :12]).mean(), 5)  # sem amostra
+        self.assertLess(np.abs(cor[29, :, -12:]).mean(), 5)
 
     def test_obstrucao_sem_avisos(self):
         from cenas_fluxo import fundo
