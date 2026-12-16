@@ -38,6 +38,8 @@ O resultado contém somente `video.mp4` e `resultado.json`. Confira o título do
 
 Cada círculo traz o ID temporário do rastro, o mesmo que aparece ao lado da visita no painel. Procure o círculo apenas nos quadros amostrados. A permanência destaca o rastro da visita indicada. A espera destaca só o vão.
 
+Confira o início e o fim ao lado do ID de cada visita, mesmo sem aviso. Uma borda do arquivo limita o que se pode afirmar fora da gravação. Uma lacuna da visita indica que se perdeu a evidência da transição daquele rastro. A perda de amostras de todas as pessoas aparece nos sinais da doca. O movimento pode ser incerto mesmo durante uma visita contínua.
+
 A porta e o fluxo usam todos os quadros. Para pessoas, o detector recebe a área útil a 2 Hz, com escore mínimo de 0,3 e IoU de 0,45. Cada transição pode atrasar até o próximo PTS amostrado e uma visita breve pode se perder. Um passo maior que 0,75 s interrompe o vínculo e deixa uma lacuna nos sinais. O aviso de espera exige 30 s contínuos e o de permanência, 20 s. A confiança é heurística. Ainda não há detecção de gestos.
 
 ### Reproduzir a espera sintética em PowerShell

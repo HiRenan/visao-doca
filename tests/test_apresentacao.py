@@ -4,10 +4,12 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
-from cenas_presencas import DOCA
-from visao_doca import anotacao
+from cenas_presencas import DOCA, pessoa
+from test_avisos import aberto
+from test_avisos_presencas import observar
+from visao_doca import analise, anotacao, operacao
 from visao_doca.apresentacao import quadros
-from visao_doca.resultado import picos
+from visao_doca.resultado import montar, picos
 from visao_doca.video import Faixa
 
 
@@ -17,6 +19,37 @@ def exemplo(nome):
 
 
 class TestApresentacao(unittest.TestCase):
+    def test_limites_da_visita_sem_aviso_independem_do_movimento_e_da_cobertura_global(self):
+        faixa = Faixa(1000, 0, list(range(0, 2500, 100)), 2500, (1000, 500))
+        for antes, depois, inicio, fim, texto in (
+            (90, 90, "observado", "observado", "Início observado  |  Fim observado"),
+            (None, None, "lacuna", "lacuna", "Início com lacuna  |  Fim com lacuna"),
+            (None, 90, "lacuna", "observado", "Início com lacuna  |  Fim observado"),
+        ):
+            with self.subTest(inicio=inicio, fim=fim):
+                serie = [(i * 500, [pessoa(x, altura=200 + i % 2)] if x else [])
+                         for i, x in enumerate((antes, 110, 110, 110, depois))]
+                pontos = {}
+                registros = analise.localizar(observar(serie, faixa, hz=2), pontos)
+                visitas, incertas = operacao.presencas(registros)
+                dados = montar("teste", faixa, {"A": [aberto(0, 2.5)]}, visitas, incertas, pontos)
+                self.assertFalse(dados["ocorrencias"])
+                v, = dados["presencas"][0]["visitas"]
+                self.assertEqual((v["inicio_s"], v["fim_s"]), (0.5, 2))
+                self.assertEqual((v["limite_inicio"], v["limite_fim"]), (inicio, fim))
+                for t, cenas in quadros(dados, faixa):
+                    painel = "\n".join(linha for _, linha in anotacao.painel(t, cenas))
+                    self.assertEqual(f"v1  |  {texto}" in painel, 0.5 <= t < 2)
+                    self.assertEqual("movimento incerto" in painel, 1.5 <= t < 2)
+                    self.assertNotIn("Lacuna na amostragem", painel)
+
+    def test_bordas_de_arquivo_da_visita_durante_obstrucao(self):
+        _, (t, cenas) = quadros(exemplo("sem"), Faixa(1, 0, [0, 19], 38))
+        painel = [linha for _, linha in anotacao.painel(t, cenas)]
+        self.assertTrue(painel[0].startswith("00:00:19.000"))
+        self.assertIn("v1  |  Início do arquivo  |  Fim do arquivo", painel)
+        self.assertIn("Fluxo não observável", painel)
+
     def conferir(self, nome, esperados, pico):
         dados = exemplo(nome)
         faixa = Faixa(1000, 1200, [0, *esperados], 1000 * dados["duracao_s"])

@@ -26,6 +26,7 @@ FLUXOS = {
     "nao_observavel": "não observável",
 }
 ZONAS = {"mesa": "mesa", "critica": "crítica", "circulacao": "circulação"}
+LIMITES = {"observado": "observado", "lacuna": "com lacuna", "arquivo": "do arquivo"}
 TIPOS = {"espera_doca": "espera da doca", "permanencia": "permanência", "interacao": "interação"}
 LARGURA = 580
 PASSO = 23
@@ -117,6 +118,8 @@ def painel(t, cenas):
             movimento = {"pouco": "pouco movimento", "inconclusivo": "movimento incerto",
                          "deslocamento": "deslocamento"}[m["nivel"]]
             yield TEXTO, f"{p['rastro_id']} / {v['id']}  {ZONAS[p['zona']]}  {tempo} s  |  {movimento}"
+            yield SINAL, (f"{v['id']}  |  Início {LIMITES[v['limite_inicio']]}  |  "
+                          f"Fim {LIMITES[v['limite_fim']]}")
             for sinal in m["sinais"]:
                 yield SINAL, sinal
         for o in cena.ocorrencias:
