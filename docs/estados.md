@@ -121,7 +121,9 @@ Cada diferença vertical compara células a duas linhas de distância. Duas dife
 
 Uma luz e uma sombra separadas por uma única célula de fundo também podem somar dois saltos fracos na mesma diferença. Se o outro salto atingir 10 no mesmo sentido e houver uma variação oposta de pelo menos 10 antes e outra depois, o passo comum precisa atingir sozinho o contraste exigido.
 
-A segunda transição pode estar suavizada. Nesse caso, o ensaio parte do passo vizinho que contribui para a diferença e soma os passos consecutivos no mesmo sentido até encontrar um trecho plano ou uma inversão. Exclui o passo comum dessa soma. Se a transição alcançar 10 e as duas extremidades estiverem visíveis, as marcas também ficam separadas. Uma base legítima pode ter um patamar do outro lado do passo comum. Se a primeira volta contínua desse patamar ao fundo atingir o contraste exigido, a própria faixa sustenta o fechamento mesmo com uma marca vizinha.
+A segunda transição pode estar suavizada. Nesse caso, o ensaio parte do passo vizinho que contribui para a diferença e soma os passos consecutivos no mesmo sentido até encontrar um trecho plano ou uma inversão. Exclui o passo comum dessa soma. Se a transição alcançar 10 e as duas extremidades estiverem visíveis, as marcas também ficam separadas.
+
+Uma base legítima pode ter um patamar do outro lado do passo comum. A primeira volta contínua a partir desse patamar pode comprovar o contraste da própria faixa. Se o primeiro salto já atingir o contraste exigido, ele basta. Caso contrário, a volta pode incluir uma marca vizinha. O ensaio descarta essa soma quando os passos restantes contribuem com pelo menos 10 níveis e há uma inversão de pelo menos 10 que volta a um tom intermediário, separado dos dois extremos por pelo menos 10 níveis. Assim, uma junta distante que repete o tom do patamar não invalida uma volta suavizada.
 
 A busca acompanha o passo comum. De cada lado, examina até 12 células de distância, a altura da região da base, para evitar que uma junta distante conte como extremidade da marca. Compara a luminância a uma e a duas células de distância, pois a compressão pode distribuir a volta ao fundo por dois passos. As duas amostras precisam estar na grade útil. A linha 96 pode encerrar uma diferença. Se a volta ao fundo só ocorre na linha 97, falta evidência para distinguir duas marcas de uma borda suavizada.
 
@@ -145,6 +147,8 @@ Para conferir o apoio parcial, rode `python -B -m unittest discover -s tests -p 
 Para conferir os limites da busca, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k marcas_na_borda -v`. No painel sem base de tom 100, uma faixa de tom 114 em 83–87 e outra de tom 86 em 88–90 deixam uma célula de fundo em 87. O salto de 82 para 83 ajuda a distinguir as marcas. Nas duas vistas, mesmo invertendo os tons, a porta fica inconclusiva nos 3 s, sem confirmação de porta ou veículo.
 
 Para conferir a transição suavizada, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k transicao_interna -v`. No frontal, a sequência de tons 82, 100, 107 e 114 produz uma diferença de 25 entre 82 e 107. Os dois passos de 7 a partir do fundo 100 revelam a segunda marca. A porta fica inconclusiva. No controle com base de contraste 26, o fechamento permanece com e sem a sombra vizinha. Ainda há falsos fechamentos após compressão forte. Em CRF 30, com a marca escura em 83–90 e a clara em 91–93, a segunda transição visível ficou entre 5 e 8 níveis e a porta fechou indevidamente por 1 s.
+
+Para conferir a volta do patamar, rode `python -B -m unittest discover -s tests -p "test*estados*.py" -k volta_do_patamar -v`. Na sequência RGB 82 → 100 → 114 → 100, a primeira faixa contribui com 18 níveis. Os 14 seguintes pertencem ao risco, cuja saída revela de novo o fundo 100. No MP4 frontal, a soma de 19 e 15 níveis gerava 1 s de fechamento indevido, com confirmação em 1,5 s. Agora a porta fica inconclusiva nos 3 s, com `veiculo` nulo e sem confirmações. No controle positivo, a volta 74 → 84 → 94 → 100 conserva os 26 níveis da base e o fechamento.
 
 O ajuste é heurístico. Um realce amplo pode alcançar até P90. Juntas fracas, compressão forte ou uma lateral coberta ainda podem levar a uma abertura indevida. Sem o realce, marcas que já passam pelo limiar geral ainda podem unir juntas ou simular uma base. Sombras largas e contrastadas podem imitar a própria estrutura do painel. Esses controles sintéticos não medem a frequência dos erros nas câmeras.
 
@@ -199,4 +203,14 @@ Medianas de três execuções por exemplo em Windows, com leitura, medição e g
 
 São vídeos curtos. O custo por arquivo inclui a inicialização. O volume do diagnóstico cresce com o número de quadros e de docas.
 
-Para medir o custo de distinguir as transições suavizadas, repeti `decidir(grade.medir(rgb))` com grades e bytes RGB prontos. Em 12 rodadas da matriz de 180 controles repetida três vezes por lote, a média de CPU por observação passou de 2,26 para 2,27 ms. Nos 20 desenhos de apoio parcial e fechamento, repetidos nove vezes por lote, passou de 2,84 para 2,81 ms. Com o mesmo número de repetições de 20 desenhos de marcas próximas à borda, passou de 2,63 para 2,79 ms. Nos 32 controles de transição interna e base suavizada, repetidos seis vezes por lote, passou de 2,69 para 2,79 ms. O custo em uma gravação depende da frequência com que o ensaio precisa conferir um possível fechamento.
+Para medir o custo da verificação da volta do patamar, repeti `decidir(grade.medir(rgb))` com grades e bytes RGB prontos. A tabela mostra a média de CPU por observação em 12 rodadas de cada lote, após aquecimento.
+
+| Controles | Observações por lote | Antes | Com a verificação |
+| --- | ---: | ---: | ---: |
+| Matriz de contraste e brilho | 180 × 3 | 2,62 ms | 2,57 ms |
+| Apoio parcial e fechamento | 20 × 9 | 3,45 ms | 3,31 ms |
+| Marcas próximas à borda | 20 × 9 | 3,52 ms | 3,25 ms |
+| Transição interna e base suavizada | 32 × 6 | 2,92 ms | 3,00 ms |
+| Volta do patamar com risco, luz ou base verdadeira | 40 × 5 | 2,99 ms | 3,16 ms |
+
+Os tempos dos lotes variaram, com sobreposição entre as versões em todos os grupos. O custo em uma gravação depende da frequência com que o ensaio precisa conferir um possível fechamento.

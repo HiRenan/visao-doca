@@ -150,24 +150,43 @@ def bordas_base(luz, gy, pares):
     comuns = pares[inicio:fim - 1] & (passo * gradientes[:-1] > 0) & (modulo >= _GRADIENTE_MINIMO)
     limiar = limiar_base(luz)
 
-    def contexto(a, b, sentido, *, acima):
-        # As duas amostras devem ficar entre a e b, inclusive. A compressão
-        # pode distribuir o retorno ao fundo por dois passos.
-        diretas = np.diff(luz[a:b + 1], axis=0) * sentido
-        oposta = (np.any(diretas <= -_GRADIENTE_MINIMO, axis=0)
-                  | np.any(gy[a + 1:b] * sentido <= -_GRADIENTE_MINIMO, axis=0))
+    def extremos(passos, duplas):
+        # Alinhe as diferenças de uma e duas células pelo ponto de chegada.
+        pontos = passos >= _GRADIENTE_MINIMO
+        pontos[1:] |= duplas >= _GRADIENTE_MINIMO
+        return pontos
 
-        # Parta do vizinho que contribui para a borda, sem incluir o passo
-        # comum. Um patamar ou uma inversão encerra a transição desse lado.
-        passos = diretas[::-1] if acima else diretas
+    def contexto(a, b, sentido, *, acima):
+        # Percorra cada lado a partir do passo comum, sem incluí-lo.
+        # Oriente a luz para que a volta do patamar seja sempre decrescente.
+        niveis = luz[a:b + 1]
+        duplas = gy[a + 1:b] * sentido
+        if acima:
+            niveis, duplas = niveis[::-1], duplas[::-1]
+        niveis = niveis * (-sentido if acima else sentido)
+        passos = np.diff(niveis, axis=0)
+        oposta = extremos(-passos, -duplas).any(axis=0)
+
+        # Um patamar ou uma inversão encerra a transição desse lado.
         continuos = np.logical_and.accumulate(passos > 0, axis=0)
         outra = np.sum(passos, axis=0, where=continuos) >= _GRADIENTE_MINIMO
 
-        # Do lado do patamar, a primeira volta ao fundo pode comprovar
-        # o contraste da própria faixa. Não some uma marca mais distante.
+        # Conte só a primeira volta contínua depois do patamar.
         patamar = np.logical_and.accumulate(passos == 0, axis=0)
         volta = np.logical_and.accumulate(patamar | (passos < 0), axis=0)
-        propria = patamar[0] & (-np.sum(passos, axis=0, where=volta) >= limiar)
+        total = -np.sum(passos, axis=0, where=volta)
+        propria = patamar[0] & (total >= limiar)
+        if propria.any():
+            # Só o último ponto do patamar precede um passo não nulo.
+            primeiro = -np.sum(passos[1:], axis=0, where=patamar[:-1])
+            # Uma inversão após a volta só delimita outra marca se voltar
+            # a um fundo distinto dos dois extremos. Uma junta distante
+            # que volta ao próprio tom do patamar não separa as marcas.
+            distancia = niveis[0] - niveis[1:]
+            fundo = (distancia >= _GRADIENTE_MINIMO) & (total - distancia >= _GRADIENTE_MINIMO)
+            inversao = (extremos(passos, duplas) & fundo).any(axis=0)
+            vizinha = (total - primeiro >= _GRADIENTE_MINIMO) & inversao
+            propria &= (primeiro >= limiar) | ~vizinha
         return oposta, outra, propria
 
     contraste = np.abs(gradientes)

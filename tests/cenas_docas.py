@@ -175,6 +175,32 @@ def transicao_interna(vao, polaridade=1, refletida=False, passo=7):
     return fixa, par
 
 
+def marcas_no_patamar(vao, polaridade=1, refletida=False):
+    """Ponha um risco ou uma luz do outro lado da marca de 18 níveis."""
+    luz = 100 + polaridade * 14
+    _, par = transicao_interna(vao, polaridade, refletida)
+    risco = par.copy()
+    y = 93 if refletida else 83
+    pintar_faixa(risco, vao, 0, y, 100, y + 1, luz)
+    yield "risco", par, risco
+
+    def iluminar(imagem, abaixo, suavizar):
+        y = 91 if abaixo else 83
+        pintar_faixa(imagem, vao, 0, y, 100, y + 4, luz)
+        if suavizar:
+            entrada = 91 if abaixo else 86
+            pintar_faixa(imagem, vao, 0, entrada, 100, entrada + 1, 100 + polaridade * 7)
+
+    _, fixa = par_com_faixa("sem base", vao)
+    pintar_faixa(fixa, vao, 0, 88, 100, 90, 100 - polaridade * 18)
+    for tipo in ("direta", "suavizada"):
+        vizinha = fixa.copy()
+        iluminar(vizinha, abaixo=not refletida, suavizar=tipo == "suavizada")
+        ambas = vizinha.copy()
+        iluminar(ambas, abaixo=refletida, suavizar=True)
+        yield tipo, vizinha, ambas
+
+
 def base_suavizada(vao, polaridade=1):
     """Preserve o patamar de contraste 26 e acrescente uma sombra vizinha."""
     _, base = par_com_faixa("sem base", vao)

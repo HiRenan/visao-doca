@@ -121,6 +121,14 @@ class TestEvidencia(unittest.TestCase):
                 imagens = [fixa] * 10 + [par] * 10 + [fixa] * 10
                 self.conferir_inconclusivo(*self.medir(imagens, RETO))
 
+    def test_volta_do_patamar_nao_confirma_fechamento_com_marca_vizinha(self):
+        from cenas_docas import RETO, marcas_no_patamar
+
+        for tipo, antes, depois in marcas_no_patamar(RETO):
+            with self.subTest(tipo=tipo):
+                imagens = [antes] * 10 + [depois] * 10 + [antes] * 10
+                self.conferir_inconclusivo(*self.medir(imagens, RETO))
+
     def test_transicao_interna_preserva_fechamento_com_sombra(self):
         from cenas_docas import RETO, base_suavizada
 

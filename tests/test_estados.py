@@ -140,6 +140,44 @@ class TestSinais(unittest.TestCase):
                 self.assertEqual(leitura[:2], ("inconclusiva", None))
                 self.assertFalse(medidas["painel"]["bases_y"])
 
+    def test_volta_do_patamar_nao_soma_a_marca_vizinha(self):
+        from cenas_docas import INCLINADO, RETO, marcas_no_patamar
+
+        for vao, sinal, refletida in product((RETO, INCLINADO), (-1, 1), (False, True)):
+            for tipo, antes, depois in marcas_no_patamar(vao, sinal, refletida):
+                with self.subTest(vao=vao, sinal=sinal, refletida=refletida, tipo=tipo):
+                    for imagem in (antes, depois):
+                        leitura, medidas = analisar(imagem, vao)
+                        self.assertEqual(leitura[:2], ("inconclusiva", None))
+                        self.assertFalse(medidas["painel"]["bases_y"])
+
+    def test_volta_do_patamar_preserva_base_com_junta_distante_na_janela(self):
+        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+
+        # A volta de 74 até 100 soma 10 + 10 + 6. A inversão seguinte
+        # pertence à junta em 74, distante da base e ainda dentro da janela.
+        _, imagem = par_com_faixa("sem base", RETO)
+        for y, tom in enumerate((94, 84, 74, 74, 93, 100, 114, 114), start=83):
+            pintar_faixa(imagem, RETO, 0, y, 100, y + 1, tom)
+        leitura, medidas = analisar(imagem, RETO)
+        self.assertEqual(leitura[:2], ("fechada", None))
+        self.assertEqual(medidas["painel"]["bases_y"], [87])
+
+    def test_volta_do_patamar_confere_o_fundo_do_lado_da_marca(self):
+        from cenas_docas import RETO, pintar_faixa, transicao_interna
+
+        # A saída do risco volta a 98. O fundo da outra borda vale 100.
+        _, risco = transicao_interna(RETO)
+        pintar_faixa(risco, RETO, 0, 82, 100, 85, 98)
+        pintar_faixa(risco, RETO, 0, 83, 100, 84, 109)
+        self.assertEqual(analisar(risco, RETO)[0][:2], ("inconclusiva", None))
+
+        # A inversão de 7 + 7 termina na última amostra válida, em 96.
+        _, suave = transicao_interna(RETO, refletida=True)
+        pintar_faixa(suave, RETO, 0, 93, 100, 95, 114)
+        pintar_faixa(suave, RETO, 0, 95, 100, 96, 107)
+        self.assertEqual(analisar(suave, RETO)[0][:2], ("inconclusiva", None))
+
     def test_transicao_interna_preserva_base_suavizada_com_sombra(self):
         from cenas_docas import INCLINADO, RETO, base_suavizada, pintar_faixa
 
@@ -147,7 +185,9 @@ class TestSinais(unittest.TestCase):
             base, sombra = base_suavizada(vao, sinal)
             luz = base.copy()
             pintar_faixa(luz, vao, 0, 86, 100, 88, 100 + sinal * 14)
-            for caso, imagem in (("base", base), ("sombra", sombra), ("luz", luz)):
+            deslocada = base.copy()
+            pintar_faixa(deslocada, vao, 0, 87, 100, 89, 100 + sinal * 14)
+            for caso, imagem in (("base", base), ("sombra", sombra), ("luz", luz), ("deslocada", deslocada)):
                 with self.subTest(vao=vao, sinal=sinal, caso=caso):
                     leitura, medidas = analisar(imagem, vao)
                     self.assertEqual(leitura[:2], ("fechada", None))
