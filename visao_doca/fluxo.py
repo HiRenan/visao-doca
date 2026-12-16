@@ -112,8 +112,10 @@ class FaixaBase:
 
 
 def paralelo(manchas):
+    minimo = min(m.y for m in manchas)
+    maximo = max(m.y for m in manchas)
     return (abs(manchas[-1].x - manchas[0].x) >= 8
-            and max(m.y for m in manchas) - min(m.y for m in manchas) <= 4)
+            and maximo - minimo <= 4 and not minimo < 0 < maximo)
 
 
 def classificar(manchas, grade):
@@ -121,7 +123,7 @@ def classificar(manchas, grade):
     encoberta = any(m.encobre_base for m in manchas)
     ys = [m.y for m in manchas]
     if all(m.largura <= 5 and m.altura <= 5 for m in manchas) and not encoberta:
-        if min(ys) <= -5 and max(ys) >= 5:
+        if min(ys) < 0 < max(ys):
             return DUVIDA
         return Leitura("sem_transferencia", "Movimento pontual com a base visível.")
     if paralelo(manchas):
@@ -140,8 +142,7 @@ def classificar(manchas, grade):
 
     xs = [m.x for m in manchas]
     dx, dy = np.diff(xs), np.diff(ys)
-    if ((np.abs(dx) > PASSO_LATERAL_MAXIMO).any() or (np.abs(dy) > 9).any()
-            or (dy * np.sign(ys[-1] - ys[0]) < -1).any()):
+    if (np.abs(dy) > 9).any() or (dy * np.sign(ys[-1] - ys[0]) < -1).any():
         return DUVIDA
     # Compare na escala da imagem, inclusive quando a base é inclinada.
     x = (xs[-1] - xs[0]) * grade.largura
@@ -193,24 +194,42 @@ def observar(faixa, grade, quadros, estados):
     return leituras
 
 
-def paralelos_defasados(quadros):
-    """Exija um percurso paralelo independente para cada região fora da soleira."""
+def definida(item):
+    return item if isinstance(item, Leitura) else None
+
+
+def ao_alcance(a, b):
+    return abs(a.x - b.x) <= PASSO_LATERAL_MAXIMO
+
+
+def trechos_de_movimento(leituras):
+    """Se nenhum movimento pode continuar na imagem seguinte, há dois trechos."""
+    for inicio, fim, leitura in sequencias(leituras, 0, len(leituras), definida):
+        if leitura is not None:
+            continue
+        for i in range(inicio + 1, fim):
+            if not any(ao_alcance(a, b) for a in leituras[i - 1] for b in leituras[i]):
+                yield inicio, i
+                inicio = i
+        yield inicio, fim
+
+
+def isolar_percurso(quadros, grade):
+    """Exija vínculos únicos entre imagens, inclusive com a mesma quantidade de regiões."""
     percursos = []
     anteriores = {}
     for quadro in quadros:
         atuais = {}
         usadas = set()
         for m in quadro:
-            if m.toca_base or m.encobre_base or m.fragmentada:
-                return False
-            proximas = [a for a in anteriores if abs(a.x - m.x) <= PASSO_LATERAL_MAXIMO]
+            proximas = [a for a in anteriores if ao_alcance(a, m)]
             if proximas:
                 # Tanto a fusão quanto a divisão deixam o vínculo incerto.
-                if len(proximas) > 1:
-                    return False
+                if len(proximas) > 1 or proximas[0] in usadas:
+                    return DUVIDA
                 anterior, = proximas
-                if anterior in usadas or anterior.y * m.y <= 0:
-                    return False
+                if anterior.y * m.y < 0 and not (anterior.toca_base or m.toca_base):
+                    return DUVIDA
                 usadas.add(anterior)
                 percurso = anteriores[anterior]
             else:
@@ -219,26 +238,27 @@ def paralelos_defasados(quadros):
             percurso.append(m)
             atuais[m] = percurso
         anteriores = atuais
-    return all(paralelo(p) for p in percursos)
 
-
-def isolar_percurso(quadros, grade):
-    """Acompanhe as regiões da esquerda para a direita enquanto estiverem separadas."""
-    if any(len(q) != len(quadros[0]) for q in quadros):
-        if paralelos_defasados(quadros):
+    if any(len(p) != len(quadros) for p in percursos):
+        if (all(paralelo(p) for p in percursos)
+                and not any(m.toca_base or m.encobre_base or m.fragmentada
+                            for p in percursos for m in p)):
             return Leitura("sem_transferencia", "Percursos paralelos separados fora da soleira visível.")
         return DUVIDA
-    percursos = list(zip(*quadros))
     if len(percursos) == 1:
         return percursos[0]
     # O apoio é global. Só uma região com mudança nas linhas centrais pode
     # explicar a passagem, mesmo que ela própria reduza esse apoio.
     na_base = [p for p in percursos if any(m.toca_base for m in p)]
-    if len(na_base) == 1:
-        return na_base[0]
-    if not na_base and all(classificar(p, grade).fluxo == "sem_transferencia" for p in percursos):
-        return Leitura("sem_transferencia", "Movimentos separados fora da soleira visível.")
-    return DUVIDA
+    if len(na_base) > 1:
+        return DUVIDA
+    principal = na_base[0] if na_base else None
+    if principal and classificar(principal, grade).fluxo in ("transferencia", "nao_observavel"):
+        return principal
+    if any(classificar(p, grade).fluxo != "sem_transferencia"
+           for p in percursos if p is not principal):
+        return DUVIDA
+    return principal or Leitura("sem_transferencia", "Movimentos separados fora da soleira visível.")
 
 
 def separar_paradas(manchas, pts, escala, grade):
@@ -263,19 +283,18 @@ def separar_paradas(manchas, pts, escala, grade):
             if oculta or not percurso_livre or any(m.toca_base for m in parada):
                 leituras[inicio:fim] = [OCULTO if oculta else DUVIDA] * (fim - inicio)
         inicio = fim
+    # Classifique antes de agrupar, sem juntar manchas de percursos distintos.
+    for a, b, leitura in sequencias(leituras, 0, len(leituras), definida):
+        if leitura is None:
+            leituras[a:b] = [classificar(leituras[a:b], grade)] * (b - a)
     return leituras
 
 
 def estimar(faixa: Faixa, transformacao, doca, quadros, estados):
     """Receba todos os pares (PTS relativo, RGB) nas dimensões da transformação."""
-    def definida(item):
-        return item if isinstance(item, Leitura) else None
-
     grade = FaixaBase(doca, transformacao)
     leituras = observar(faixa, grade, quadros, estados)
-    for a, b, leitura in sequencias(leituras, 0, len(leituras), definida):
-        if leitura is not None:
-            continue
+    for a, b in trechos_de_movimento(leituras):
         percurso = isolar_percurso(leituras[a:b], grade)
         if isinstance(percurso, Leitura):
             leituras[a:b] = [percurso] * (b - a)
@@ -284,8 +303,6 @@ def estimar(faixa: Faixa, transformacao, doca, quadros, estados):
     tempos = faixa.pts + [faixa.duracao]
     intervalos = []
     for inicio, fim, leitura in sequencias(leituras, 0, len(leituras), definida):
-        if leitura is None:
-            leitura = classificar(leituras[inicio:fim], grade)
         intervalos.append({
             "inicio_pts": tempos[inicio], "fim_pts": tempos[fim], "fluxo": leitura.fluxo,
             "sinais": [leitura.motivo],

@@ -119,27 +119,101 @@ class TestFluxo(unittest.TestCase):
             with self.subTest(cena=nome):
                 self.conferir_espera_continua(trecho)
 
-    def conferir_defasagem_ambigua(self, trecho):
+    def conferir_duvida(self, trecho, inicio=14400, fim=16600):
         linha, medidas = self.medir_com_visita(trecho)
-        self.assertEqual(intervalos(linha, "ambiguo"), [(14400, 16600)])
-        self.assertEqual(medidas.resumo["espera_s"], Fraction("28.8"))
+        self.assertEqual(intervalos(linha, "ambiguo"), [(inicio, fim)])
+        self.assertEqual(medidas.resumo["operacao_s"], 0)
+        self.assertEqual(medidas.resumo["espera_s"], 31 - Fraction(fim - inicio, 1000))
+        pessoa, = medidas.permanencias.values()
+        for contagem, limite in ((medidas.esperas, 31000), (pessoa, 30800)):
+            self.assertEqual([(t.inicio_s * 1000, t.fim_s * 1000) for t in contagem],
+                             [(0, inicio), (fim, limite)])
         self.assertEqual(avisos.decidir(medidas), [])
 
-    def test_defasagem_nao_libera_travessia_contato_ou_salto_sobre_a_base(self):
+    def test_continuidade_separa_circulacao_da_caixa_na_soleira(self):
         from cenas_fluxo import bloco
 
-        carga, contato, salto = [], [], []
+        caixa = [bloco(self.base, 380, y, 40, 18) for y in (248, 250, 252, 254, 256)]
+        isolada = [self.base] * 7 + caixa + [self.base]
+
+        def circular(imagens, atraso):
+            trecho = imagens.copy()
+            for i in range(6):
+                j = i + atraso
+                trecho[j] = bloco(trecho[j], 200 + 8 * i, 247, 26, 4, 103)
+            return trecho
+
+        self.conferir_duvida(isolada, 15600, 16600)
+        self.conferir_espera_continua(circular([self.base] * len(isolada), 1))
+        # Mesma caixa nos mesmos PTS. Varie só o início da circulação.
+        for atraso, inicio in ((0, 15600), (1, 15600), (2, 14600)):
+            trecho = circular(isolada, atraso)
+            with self.subTest(atraso=atraso):
+                self.conferir_duvida(trecho, inicio, 16600)
+                self.conferir_duvida(trecho[::-1], 14400, 31000 - inicio)
+
+    def test_continuidade_nao_libera_troca_de_lado_entre_imagens(self):
+        from cenas_fluxo import bloco
+
+        # A região da direita muda de lado sem contato amostrado. A menor
+        # também cabe no limite de um movimento pontual.
+        for largura, entrada in ((24, None), (24, 0), (24, 1), (16, None)):
+            trecho = []
+            for i in range(11):
+                x = 240 + 8 * i
+                imagem = self.base
+                if entrada is not None and i >= entrada:
+                    imagem = bloco(imagem, x, 282, 20, 28)
+                trecho.append(bloco(imagem, x + 140, 247 if i < 5 else 256, largura, 4))
+            with self.subTest(largura=largura, entrada=entrada):
+                self.conferir_duvida(trecho)
+                self.conferir_duvida(trecho[::-1])
+
+    def test_continuidade_com_contato_e_pontas_proximas_em_lados_opostos(self):
+        from cenas_fluxo import bloco
+
+        for largura in (16, 26):
+            with self.subTest(largura=largura):
+                trecho = [bloco(self.base, 380 + 12 * i, y, largura, 4)
+                          for i, y in enumerate((247, 250, 252, 254, 256))]
+                self.conferir_duvida(trecho, 15000, 16000)
+
+    def test_continuidade_de_uma_regiao_nao_une_as_outras(self):
+        from cenas_fluxo import bloco
+
+        # Um paralelo contínuo à esquerda e dois percursos curtos à direita.
+        trecho = []
+        for i in range(11):
+            esquerda = bloco(self.base, 200 + 8 * i, 282, 20, 28)
+            x = (350 if i < 5 else 440) + 4 * i
+            trecho.append(bloco(esquerda, x, 247, 26, 4))
+        self.conferir_duvida(trecho)
+        self.conferir_duvida(trecho[::-1])
+
+    def test_continuidade_exige_evidencia_propria_de_cada_paralelo(self):
+        from cenas_fluxo import bloco
+
+        paralelo = [bloco(self.base, 200 + 8 * i, 252, 26, 18) for i in range(11)]
+
+        def com_percurso_curto(imagens):
+            return [bloco(im, 380 + 8 * (i % 3), 247, 26, 4) for i, im in enumerate(imagens)]
+
+        self.conferir_espera_continua(paralelo)
+        self.conferir_duvida(com_percurso_curto([self.base] * len(paralelo)))
+        self.conferir_duvida(com_percurso_curto(paralelo))
+
+    def test_defasagem_nao_libera_travessia_ou_contato_com_a_base(self):
+        from cenas_fluxo import bloco
+
+        carga, contato = [], []
         for i, y in enumerate(range(222, 283, 6)):
             x = 240 + 8 * i
             fundo = bloco(self.base, x, 282, 20, 28) if i else self.base
             carga.append(bloco(fundo, 380, y, 40, 18))
             contato.append(bloco(fundo, x + 140, 252, 24, 4))
-            # As bordas ficam fora da soleira, mas em lados opostos entre duas leituras.
-            salto.append(bloco(fundo, x + 140, 247 if i < 5 else 256, 24, 4))
-        for nome, trecho in (("ida", carga), ("volta", carga[::-1]),
-                             ("contato", contato), ("salto", salto)):
+        for nome, trecho in (("ida", carga), ("volta", carga[::-1]), ("contato", contato)):
             with self.subTest(cena=nome):
-                self.conferir_defasagem_ambigua(trecho)
+                self.conferir_duvida(trecho)
 
     def test_defasagem_exige_percursos_distinguiveis_e_sem_emenda(self):
         from cenas_fluxo import bloco
@@ -157,7 +231,7 @@ class TestFluxo(unittest.TestCase):
         for nome, trecho in (("curto", curto), ("ausência", interrompido), ("divisão", proximos),
                              ("fusão", proximos[::-1]), ("fragmentação", fragmentado)):
             with self.subTest(cena=nome):
-                self.conferir_defasagem_ambigua(trecho)
+                self.conferir_duvida(trecho)
 
     def test_travessia_simultanea_a_dois_movimentos_laterais(self):
         from cenas_fluxo import bloco
