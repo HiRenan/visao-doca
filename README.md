@@ -32,7 +32,7 @@ O diagnóstico consulta os dois programas e dá até cinco segundos para cada um
 python -B -m visao_doca processar ENTRADA --camera ID --config CALIBRACAO.json --modelo PESO.onnx --saida PASTA
 ```
 
-Use a [calibração da câmera e o YOLOX-S local](docs/observacoes.md), NumPy, ONNX Runtime para CPU e Pillow. O FFmpeg precisa também dos filtros da observação e de `overlay`. O programa verifica tamanho e SHA-256 do peso e não faz downloads. Escolha uma pasta nova em um diretório existente. Se a análise falhar, o comando retorna erro e descarta os arquivos parciais.
+Use a [calibração da câmera e o YOLOX-S local](docs/observacoes.md), NumPy, ONNX Runtime para CPU e Pillow. O FFmpeg precisa também dos filtros da observação, de `overlay` e da opção de entrada `-display_rotation`. O programa verifica tamanho e SHA-256 do peso e não faz downloads. Escolha uma pasta nova em um diretório existente. Se a análise falhar, o comando retorna erro e descarta os arquivos parciais.
 
 O resultado contém somente `video.mp4` e `resultado.json`. Confira o título do MP4 contra `video_id`. A cópia silenciosa preserva a cena no referencial da calibração, sem aplicar a rotação dos metadados. As marcas no alto de cada vão correspondem aos números do painel lateral. O painel mostra o instante, a doca, o estado, o fluxo, as visitas e os sinais. Localize um aviso pelo ID e pela confirmação. O marcador de fim localiza uma confirmação sem quadro disponível no restante do episódio. O resumo sob a cena cobre o vídeo inteiro, inclusive em gravações sem aviso.
 

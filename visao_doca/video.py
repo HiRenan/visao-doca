@@ -162,12 +162,15 @@ def anotar(origem, destino, fonte, video_id, tamanho, camadas):
     )
     comando = [
         ffmpeg, "-v", "error", "-nostdin", "-n", "-xerror", "-err_detect", "explode",
-        "-protocol_whitelist", "file", "-f", "mov", "-noautorotate", "-i", str(origem),
+        # Preserve os pixels calibrados e impeça o player de girar a composição.
+        "-protocol_whitelist", "file", "-f", "mov", "-noautorotate",
+        "-display_rotation:V:0", "0", "-i", str(origem),
         "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{largura}x{altura}",
         "-framerate", "1", "-i", "pipe:0", "-filter_complex", filtro,
         "-map", "[video]", *codificacao(fonte, destino, video_id),
     ]
-    falha = "Falha ao compor o MP4 anotado. Confira o FFmpeg, o vídeo e o espaço livre."
+    falha = ("Falha ao compor o MP4 anotado. Confira o vídeo, o espaço livre e o suporte "
+             "do FFmpeg a display_rotation e overlay.")
     try:
         with subprocess.Popen(comando, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as processo:
             try:

@@ -212,6 +212,43 @@ class TestApresentacaoControlada(ParSintetico):
         self.conferir_tempos(dados)
         self.assertEqual(self.tempos[6] - self.tempos[5], Fraction(5005, 30000))
 
+    def test_matriz_da_fonte_nao_gira_a_cena_calibrada_nem_o_painel(self):
+        from cenas_docas import gravar
+        from cenas_fluxo import FRENTE, fundo
+
+        self.destino.mkdir()
+        fonte = self.raiz / "base.mp4"
+        gravar(fonte, [fundo(), fundo(tipo="fechada")])
+
+        def faixa_de_video(arquivo):
+            return json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries",
+                "stream=width,height:stream_side_data=rotation,side_data_type", "-of", "json",
+                str(arquivo),
+            ], timeout=15))["streams"][0]
+
+        tamanhos = set()
+        for giro in (0, 90, -90):
+            with self.subTest(giro=giro):
+                self.entrada = self.raiz / f"origem{giro}.mp4"
+                self.copia = self.destino / f"copia{giro}.mp4"
+                subprocess.run([
+                    "ffmpeg", "-v", "error", "-display_rotation", str(giro), "-i", str(fonte),
+                    "-c", "copy", str(self.entrada),
+                ], check=True, timeout=15)
+                if giro:
+                    self.assertEqual(faixa_de_video(self.entrada)["side_data_list"][0]["rotation"], giro)
+                faixa = video.inspecionar(self.entrada)
+                dados = montar("teste", faixa, {"A": [aberto(0, 0.2)]}, [], {})
+                anotacao.gravar(self.entrada, self.copia, faixa, {"docas": {"A": FRENTE}}, dados, {})
+                self.conferir_tempos(dados)
+                copia = faixa_de_video(self.copia)
+                tipos = [s["side_data_type"] for s in copia.get("side_data_list", [])]
+                self.assertNotIn("Display Matrix", tipos)
+                tamanhos.add((copia["width"], copia["height"]))
+                self.ler_marcas()  # decodificação padrão com painel à direita
+        self.assertEqual(len(tamanhos), 1)
+
 
 @unittest.skipUnless(FERRAMENTAS and EXTRAS and PESO and find_spec("onnxruntime"),
                      "Requer opcionais de análise, FFmpeg, FFprobe e VISAO_DOCA_YOLOX")
