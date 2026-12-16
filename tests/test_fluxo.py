@@ -178,6 +178,36 @@ class TestFluxo(unittest.TestCase):
                           for i, y in enumerate((247, 250, 252, 254, 256))]
                 self.conferir_duvida(trecho, 15000, 16000)
 
+    def test_continuidade_da_faixa_que_muda_de_lado_nas_mesmas_colunas(self):
+        from cenas_fluxo import bloco
+
+        # Nas duas cenas só varia a altura da trajetória próxima à soleira.
+        for y, dx, largura, outra in ((222, 0, 24, 24), (282, 0, 24, 24),
+                                      (222, 0, 16, 48), (222, 60, 24, 24)):
+            livre, troca = [], []
+            for i in range(11):
+                x = 270 + 8 * i
+                imagem = bloco(self.base, x + dx, y, outra, 8)
+                livre.append(bloco(imagem, x, 247, largura, 4))
+                troca.append(bloco(imagem, x, 247 if i < 5 else 256, largura, 4))
+            with self.subTest(y=y, dx=dx, largura=largura):
+                self.conferir_espera_continua(livre)
+                self.conferir_duvida(troca)
+                self.conferir_duvida(troca[::-1])
+
+    def test_continuidade_com_faixas_dos_dois_lados_antes_e_depois_da_troca(self):
+        from cenas_fluxo import bloco
+
+        troca, ruido = [], []
+        for i in range(11):
+            x = 270 + 8 * i
+            imagem = bloco(bloco(self.base, x, 222, 24, 8), x, 282, 24, 8)
+            # Entre as duas faixas, só a terceira com apoio em 2 × 2 conta.
+            troca.append(bloco(imagem, x, 247 if i < 5 else 256, 24, 4))
+            ruido.append(bloco(imagem, x, 248 if i < 5 else 255, 24, 0))
+        self.conferir_duvida(troca)
+        self.conferir_espera_continua(ruido)
+
     def test_continuidade_de_uma_regiao_nao_une_as_outras(self):
         from cenas_fluxo import bloco
 

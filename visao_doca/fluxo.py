@@ -34,21 +34,30 @@ class Mancha:
     largura: int
     altura: int
     preenchimento: float
-    fragmentada: bool
+    faixas_acima: int
+    faixas_abaixo: int
     toca_base: bool
     encobre_base: bool
+
+    @property
+    def fragmentada(self):
+        return self.faixas_acima + self.faixas_abaixo > 1
 
 
 def mancha(mudou, colunas, apoio):
     regiao = mudou[:, colunas]
     linhas = np.flatnonzero(regiao.any(axis=1))
+    # Duas linhas vazias separam faixas. Sem contato com a base, a primeira
+    # linha de cada faixa basta para determinar de que lado ela está.
+    inicios = linhas[np.concatenate(([True], np.diff(linhas) > 2))]
+    acima = np.count_nonzero(inicios < 16)
     largura = int(colunas[-1] - colunas[0]) + 1
     altura = int(linhas[-1] - linhas[0]) + 1
     return Mancha(
         float(colunas[0] + largura / 2), float(linhas[0] + altura / 2 - 16),
         largura, altura, np.count_nonzero(regiao) / (largura * altura),
-        fragmentada=(np.diff(linhas) > 2).any(), toca_base=regiao[15:17].any(),
-        encobre_base=apoio < 0.9,
+        faixas_acima=acima, faixas_abaixo=len(inicios) - acima,
+        toca_base=regiao[15:17].any(), encobre_base=apoio < 0.9,
     )
 
 
@@ -202,6 +211,16 @@ def ao_alcance(a, b):
     return abs(a.x - b.x) <= PASSO_LATERAL_MAXIMO
 
 
+def troca_sem_contato(a, b):
+    if a.toca_base or b.toca_base:
+        return False
+    # O centro conjunto pode ficar do mesmo lado quando uma faixa some
+    # de um lado e outra aparece do lado oposto.
+    acima = b.faixas_acima - a.faixas_acima
+    abaixo = b.faixas_abaixo - a.faixas_abaixo
+    return a.y * b.y < 0 or acima * abaixo < 0
+
+
 def trechos_de_movimento(leituras):
     """Se nenhum movimento pode continuar na imagem seguinte, há dois trechos."""
     for inicio, fim, leitura in sequencias(leituras, 0, len(leituras), definida):
@@ -228,7 +247,7 @@ def isolar_percurso(quadros, grade):
                 if len(proximas) > 1 or proximas[0] in usadas:
                     return DUVIDA
                 anterior, = proximas
-                if anterior.y * m.y < 0 and not (anterior.toca_base or m.toca_base):
+                if troca_sem_contato(anterior, m):
                     return DUVIDA
                 usadas.add(anterior)
                 percurso = anteriores[anterior]
