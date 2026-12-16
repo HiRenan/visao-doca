@@ -93,6 +93,14 @@ Use `avisos.decidir(medidas, espera_doca_s=30, permanencia_s=20)` para variar s�
 
 No controle da mesa, mantenha os mesmos 45 s de proximidade e acrescente a visita do mesmo rastro à mesa em `[12, 23)`. A confirmação da pessoa passa de 20 s para 43 s. A espera da doca continua confirmada em 30 s. Ao testar um limiar de permanência de 12 s, os dois trechos confirmam avisos separados em 12 e 35 s. A presença e a ocupação da doca continuam com os mesmos 45 s.
 
+### Cruzar as medições locais
+
+Para uma mesma faixa e doca, `operacao.linha_do_tempo(faixa, estados, fluxos)` intercala os limites em PTS dos intervalos de `intervalos.resumir` e do fluxo. As duas séries devem cobrir todo o arquivo. Uma porta inconclusiva impede avaliar a transferência. O inverso não vale. Uma obstrução do vão pode interromper as duas contagens e preservar o estado da porta.
+
+Use `visitas, incertas = operacao.presencas(rastros.medir(observacoes))` e passe as visitas e `deteccoes_incertas=incertas` a `avisos.medir`. A segunda coleção indica por ID de visita quando posição, altura e escore do detector se repetiram exatamente em todas as amostras de um vínculo contínuo, com pelo menos duas leituras. Uma retomada inicia outra comparação. O ensaio preserva as visitas, o movimento e a ocupação, mas se abstém de emitir o aviso de pessoa quando a detecção é incerta.
+
+No controle de 32 s, essa cautela evita um aviso falso sobre um objeto fixo. Se uma pessoa produzir as mesmas leituras, perde-se um aviso válido. Qualquer variação do escore, altura ou posição pode também deixar passar um falso positivo. O controle de posição imóvel com altura variável confirma a permanência em 20 s a 10 e 30 Hz. No ensaio com saída da mesa aos 22 s, o último passo de 42 a 42,1 s ainda conta como presença e o movimento fica inconclusivo. O aviso se confirma exatamente em 42 s.
+
 ## Decisões de negócio em aberto
 
 | Pergunta | Conduta até a resposta |

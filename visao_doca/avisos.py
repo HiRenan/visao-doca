@@ -150,7 +150,7 @@ def ocupacao(visitas):
     return total, simultanea
 
 
-def medir(doca_id, duracao_s, linha_do_tempo, visitas=(), *, escala_pts=None):
+def medir(doca_id, duracao_s, linha_do_tempo, visitas=(), *, escala_pts=None, deteccoes_incertas=()):
     """Receba a linha completa da doca e as visitas individuais, sem qualquer resumo."""
     duracao = segundos(duracao_s)
     linha = [(*tempos(t, escala_pts), t) for t in linha_do_tempo]
@@ -179,6 +179,9 @@ def medir(doca_id, duracao_s, linha_do_tempo, visitas=(), *, escala_pts=None):
     for a, b, v in locais:
         # Nos exemplos do contrato, a área crítica já vem delimitada.
         if v["zona"] not in ("proximidade", "critica"):
+            continue
+        if v["id"] in deteccoes_incertas:
+            permanencias[v["id"]] = []
             continue
         movimento = [(*tempos(m, escala_pts), m) for m in v["movimento"]]
         trechos = continuos(movimento, pouco, a, b, v["limite_inicio"], v["limite_fim"])
