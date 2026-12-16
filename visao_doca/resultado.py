@@ -105,7 +105,38 @@ def com_lacunas(linha, mudancas):
             inicio = fim
 
 
-def montar(video_id, faixa, linhas, visitas, incertas, posicoes=None):
+def interacoes(episodios, escala, visitas):
+    if not episodios:
+        return
+    por_zona = defaultdict(list)
+    for v in visitas:
+        por_zona[v["doca_id"], v["rastro_id"], v["zona"]].append(v)
+    for serie in por_zona.values():
+        serie.sort(key=lambda v: v["inicio_s"])
+    for e in episodios:
+        inicio, fim = Fraction(e.inicio, escala), Fraction(e.fim, escala)
+        visita = None
+        for zona in ("critica", "mesa", "circulacao"):
+            serie = por_zona.get((e.doca, e.rastro, zona), ())
+            i = bisect_right(serie, inicio, key=lambda v: v["inicio_s"]) - 1
+            if i >= 0 and fim <= serie[i]["fim_s"]:
+                visita = serie[i]["id"]
+                break
+        ressalva = "A posição do corpo é amostrada. A extensão é estimada por contraste local."
+        if visita is None:
+            ressalva += " Sem visita que cubra todo o trecho."
+        yield {
+            "doca_id": e.doca, "tipo": "interacao", "decisao": "revisao", "visita_id": visita,
+            "inicio_s": inicio, "fim_s": fim, "confirmacao_s": None,
+            "limite_inicio": "observado", "limite_fim": "observado",
+            "motivo": "Rever a extensão e o recuo de uma região móvel junto à porta.",
+            "sinais": [f"O ponto inferior do rastro {e.rastro} se aproximou da região.",
+                       f"Mudança de pixels na {e.regiao} e retorno à referência local."],
+            "confianca": {"nivel": "media", "justificativa": "Estimativa heurística. " + ressalva},
+        }
+
+
+def montar(video_id, faixa, linhas, visitas, incertas, posicoes=None, episodios=()):
     """Conserve frações até gravar o JSON ou formatar o texto de um quadro."""
     duracao = Fraction(faixa.duracao, faixa.escala)
     grupos, individuais, impedidas = presencas(visitas, faixa.escala, duracao, incertas)
@@ -130,6 +161,7 @@ def montar(video_id, faixa, linhas, visitas, incertas, posicoes=None):
         docas.append({"id": nome, "linha_do_tempo": list(com_lacunas(linha, mudancas)),
                       "resumo": medidas.resumo})
         ocorrencias.extend(avisos.decidir(medidas, **limiares))
+    ocorrencias.extend(interacoes(episodios, faixa.escala, individuais))
     ocorrencias.sort(key=lambda o: o["inicio_s"])
     for i, ocorrencia in enumerate(ocorrencias, 1):
         ocorrencia["id"] = f"o{i}"
