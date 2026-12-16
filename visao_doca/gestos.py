@@ -119,12 +119,21 @@ class Sequencia:
         if sinais is None:
             self.ativos.clear()
             return
+        disputados = set()
         for rastro in sorted(self.ativos.keys() - sinais.keys()):
             gesto = self.ativos.pop(rastro)
-            if gesto.completo():
+            # Se outro sinal ainda ocupa o alcance que sumiu, não há evidência
+            # de retorno desse rastro nem de extensão do outro.
+            for outro, alcance in sinais.items():
+                if not gesto.ultimo.blocos.isdisjoint(alcance.blocos):
+                    disputados.update((rastro, outro))
+            if rastro not in disputados and gesto.completo():
                 self.episodios.append(Episodio(self.doca, rastro, gesto.maior.regiao,
                                                gesto.inicio, pts))
         for rastro, alcance in sinais.items():
+            if rastro in disputados:
+                self.ativos.pop(rastro, None)
+                continue
             if rastro in self.ativos:
                 if not self.ativos[rastro].acompanhar(alcance):
                     del self.ativos[rastro]

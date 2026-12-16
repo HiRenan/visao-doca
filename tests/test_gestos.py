@@ -50,6 +50,41 @@ class TestSequencia(unittest.TestCase):
                 esperado = [Episodio("A", "r", "base", 859, 1190)]
                 self.assertEqual(seq.episodios, esperado if interrupcao == "nenhuma" else [])
 
+    def test_troca_de_rastro_nao_comprova_retorno_nem_pico_do_outro_gesto(self):
+        # A ponta de um gesto some no mesmo quadro em que o outro alcança o pico.
+        curto = Alcance("base", (330, 225), frozenset(range(8)))
+        pico = Alcance("base", (350, 241), frozenset(range(12)))
+        vizinho = Alcance("base", (350, 232), frozenset(range(20, 28)))
+        distante = Alcance("base", (474, 225), frozenset(range(40, 48)))
+        for inversa in (False, True):
+            for quadro in (None, 1300, 1400):
+                with self.subTest(inversa=inversa, sobreposicao=quadro):
+                    seq = Sequencia("A", 1000)
+
+                    def medir(pts, **sinais):
+                        seq.medir(pts, dict(sorted(sinais.items(), reverse=inversa)))
+
+                    posicoes = {"r1": 304, "r2": 386, "r3": 448}
+                    for pts, y in ((0, 318), (500, 288)):
+                        seq.amostrar(pts, {r: (Corpo((x, y), 120), pts > 0)
+                                           for r, x in posicoes.items()})
+                    medir(1100, r1=curto)
+                    medir(1200, r1=pico)
+                    # Enquanto r1 continua visível, r2 pode ocupar o espaço que
+                    # a ponta de r1 deixou ao recuar do pico.
+                    inicial = vizinho.blocos | {11} if quadro == 1300 else vizinho.blocos
+                    medir(1300, r1=curto, r2=vizinho._replace(blocos=inicial), r3=distante)
+                    blocos = vizinho.blocos | {7} if quadro == 1400 else vizinho.blocos
+                    medir(1400, r2=Alcance("base", (328, 232), blocos),
+                          r3=distante._replace(ponta=(494, 241)))
+                    medir(1500, r2=vizinho, r3=distante)
+                    medir(1600)
+                    esperados = [Episodio("A", "r3", "base", 1300, 1600)]
+                    if quadro != 1400:
+                        esperados.extend([Episodio("A", "r1", "base", 1100, 1400),
+                                          Episodio("A", "r2", "base", 1300, 1600)])
+                    self.assertCountEqual(seq.episodios, esperados)
+
     def test_contem_toda_a_acao_sem_dividir_visitas_ou_afetar_avisos(self):
         faixa = Faixa(30000, 1300, [], 1350000)
         linhas = {"A": [aberto(0, 45)], "B": [aberto(0, 45)]}
@@ -77,6 +112,22 @@ class TestSequencia(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "Requer NumPy e Pillow")
 class TestImagens(unittest.TestCase):
+    def test_retorno_encoberto_por_sinal_atribuido_a_outra_pessoa(self):
+        from ensaio_gestos import medir
+
+        controle = medir("vizinha")[0]["presencas"]
+        recuo = [("v1", 11, 14)]
+        for oclusao in (None, (8, 10, 99)):
+            # A faixa junto a r2 pode cobrir ou poupar a ponta de r1.
+            for faixa, esperado in ((None, recuo), ((328, 220, 378, 236), []),
+                                    ((336, 220, 378, 236), recuo)):
+                with self.subTest(oclusao=oclusao, faixa=faixa):
+                    dados, _ = medir("vizinha", oclusao=oclusao, cobertura=(370, 164, 410, 330),
+                                     faixa_final=faixa)
+                    self.assertEqual(dados["presencas"], controle)
+                    self.assertEqual([(o["visita_id"], o["inicio_s"] * 10, o["fim_s"] * 10)
+                                      for o in dados["ocorrencias"]], esperado)
+
     def test_oclusao_local_interrompe_so_o_gesto_do_rastro_encoberto(self):
         from cenas_gestos import faixa
         from ensaio_gestos import medir

@@ -29,7 +29,7 @@ def faixa(hz=10):
 
 
 def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobertura=None,
-         inicio_gesto=11):
+         inicio_gesto=11, faixa_final=None):
     base = fundo(INCLINADA if caso == "perspectiva" else FRENTE,
                  "livre" if caso == "direita" else "fechada")
     for pts in tempos.pts:
@@ -64,6 +64,11 @@ def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobert
         if caso == "dupla":
             desenhar(imagem, 448, y, extensao, baixo=False)
             pessoas.insert(0, caixa(448, y))
+        if caso == "vizinha":
+            desenhar(imagem, 386, 300)
+            pessoas.append(caixa(386, 300))
+            if faixa_final and i >= inicio_gesto + 3:
+                imagem.paste((16,) * 3, faixa_final)
         if 11 <= i < 14:
             if caso == "luz":
                 imagem = ImageEnhance.Brightness(imagem).enhance(1.45)
