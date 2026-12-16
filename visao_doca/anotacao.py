@@ -1,6 +1,7 @@
 """Camadas de revisão. Só as marcas de localização ficam na imagem calibrada."""
 
 from functools import lru_cache
+from math import ceil, dist
 from textwrap import wrap
 
 from . import ErroProcessamento
@@ -30,6 +31,7 @@ LIMITES = {"observado": "observado", "lacuna": "com lacuna", "arquivo": "do arqu
 TIPOS = {"espera_doca": "espera da doca", "permanencia": "permanência", "interacao": "interação"}
 LARGURA = 580
 PASSO = 23
+RAIO = 5
 
 
 def segundos(t):
@@ -128,20 +130,56 @@ def painel(t, cenas):
             yield from detalhes(o, True)
 
 
-def rotulo(quadro, a, b, comprimento, reservados):
-    """Aproxime o ID do ponto sem escrever na base do vão ou sobre outro ID."""
+def livre(area, reservados):
+    x0, y0, x1, y1 = area
+    return all(x0 > direita or x1 < esquerda or y0 > fim or y1 < topo
+               for esquerda, topo, direita, fim in reservados)
+
+
+def rotulo(quadro, centro, comprimento, centros, reservados):
+    """Prefira o próprio círculo como vizinho mais próximo do centro do texto."""
     largura, altura = quadro
-    x = max(2, min(a - comprimento / 2, largura - comprimento - 2))
-    faixas_y = [(topo, fim) for esquerda, topo, direita, fim in reservados
-                if x - 2 <= direita and x + comprimento + 2 >= esquerda]
+    a, b = centro
+    dx, dy = ceil(comprimento / 2) + 2, PASSO // 2
+    coluna = max(dx, min(a, largura - dx))
+    linha = max(dy, min(b, altura - dy))
+    lados = a + dx + RAIO + 3, a - dx - RAIO - 3
     candidatos = []
-    for topo, fim in faixas_y:
-        candidatos.extend((fim + 3, topo - 3 - PASSO))
-    livres = (y for y in candidatos if 0 <= y <= altura - PASSO
-              and all(y > fim or y + PASSO < topo for topo, fim in faixas_y))
-    y = min(livres, key=lambda y: abs(y + PASSO / 2 - b), default=max(0, min(b + 8, altura - PASSO)))
-    reservados.append((x - 2, y, x + comprimento + 2, y + PASSO))
-    return x, y
+    # Acima e abaixo do próprio círculo ou da base que contém o ponto.
+    for esquerda, topo, direita, fim in reservados:
+        if esquerda - dx <= a <= direita + dx and topo - dy <= b <= fim + dy:
+            for y in (topo - dy - 3, fim + dy + 3):
+                candidatos.extend((x, y) for x in (coluna, *lados))
+    candidatos.extend((x, linha) for x in lados)
+
+    livres = []
+    for x, y in candidatos:
+        if not (dx <= x <= largura - dx and dy <= y <= altura - dy):
+            continue
+        if not livre((x - dx, y - dy, x + dx, y + dy), reservados):
+            continue
+        distancia = dist((x, y), centro)
+        vizinho = min((dist((x, y), outro) for outro in centros if outro != centro), default=float("inf"))
+        if distancia < vizinho:
+            # Evite o meio de dois pontos, mesmo quando o texto cabe entre eles.
+            livres.append((vizinho - distancia < RAIO, distancia, (x, y)))
+    if livres:
+        _, _, (x, y) = min(livres, key=lambda c: c[:2])
+        reservados.append((x - dx, y - dy, x + dx, y + dy))
+        return (x, y), None
+
+    # Num canto apertado, ligue o ID à borda sem cruzar outro círculo ou a base.
+    for sentido in (1, -1):
+        inicio = a + sentido * (RAIO + 1)
+        fim = inicio + sentido * PASSO
+        x = fim + sentido * dx
+        texto = (x - dx, linha - dy, x + dx, linha + dy)
+        traco = (min(inicio, fim), b, max(inicio, fim), b + 1)
+        if (dx <= x <= largura - dx and dy <= linha <= altura - dy
+                and livre(texto, reservados) and livre(traco, reservados)):
+            reservados.extend((texto, traco))
+            return (x, linha), [(inicio, b), (fim, b)]
+    return None, None
 
 
 def localizar(desenho, quadro, vista, cenas, pontos, fonte):
@@ -172,18 +210,28 @@ def localizar(desenho, quadro, vista, cenas, pontos, fonte):
                 if v["id"] in cores:
                     rastros[rastro] = cores[v["id"]]
 
-    # Uma única posição amostrada, mesmo em zonas sobrepostas.
-    centros = {}
-    for rastro, cor in rastros.items():
-        x, y = pontos[rastro]
-        a, b = round(x * largura), round(y * altura)
-        centros[rastro] = a, b
-        circulo = (a-5, b-5, a+5, b+5)
+    # Uma posição por rastro, mesmo em zonas sobrepostas. Priorize os cantos
+    # com menos espaço, independentemente da ordem das visitas.
+    centros = {r: (round(pontos[r][0] * largura), round(pontos[r][1] * altura)) for r in rastros}
+
+    def prioridade(rastro):
+        a, b = centros[rastro]
+        return min(a, largura - a) + min(b, altura - b), a, b, rastro
+
+    ordem = sorted(centros, key=prioridade)
+    for rastro in ordem:
+        a, b = centros[rastro]
+        circulo = (a-RAIO, b-RAIO, a+RAIO, b+RAIO)
         reservados.append(circulo)
-        desenho.ellipse(circulo, outline=cor, width=2)
-    for rastro, (a, b) in centros.items():
-        posicao = rotulo(quadro, a, b, fonte.getlength(rastro), reservados)
-        desenho.text(posicao, rastro, fill=rastros[rastro], stroke_width=2, stroke_fill=FUNDO, font=fonte)
+        desenho.ellipse(circulo, outline=rastros[rastro], width=2)
+    for rastro in ordem:
+        posicao, traco = rotulo(quadro, centros[rastro], fonte.getlength(rastro),
+                                centros.values(), reservados)
+        if traco:
+            desenho.line(traco, rastros[rastro], width=2)
+        if posicao:
+            desenho.text(posicao, rastro, anchor="mm", fill=rastros[rastro],
+                         stroke_width=2, stroke_fill=FUNDO, font=fonte)
 
 
 def gravar(origem, destino, faixa, vista, dados, posicoes):

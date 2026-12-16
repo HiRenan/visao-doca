@@ -1,5 +1,7 @@
 from fractions import Fraction
 import json
+from itertools import product
+from math import dist
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -8,7 +10,7 @@ from cenas_presencas import DOCA, pessoa
 from test_avisos import aberto
 from test_avisos_presencas import observar
 from visao_doca import analise, anotacao, operacao
-from visao_doca.apresentacao import quadros
+from visao_doca.apresentacao import Cena, quadros
 from visao_doca.resultado import montar, picos
 from visao_doca.video import Faixa
 
@@ -112,15 +114,51 @@ class TestApresentacao(unittest.TestCase):
 
 
 class TestLocalizacao(unittest.TestCase):
-    def marcas(self, cenas, pontos):
-        desenho = Mock()
+    def marcas(self, cenas, pontos, quadro=(1000, 500), doca=DOCA):
+        self.desenho = Mock()
         fonte = Mock()
         fonte.getlength.side_effect = lambda texto: 10 * len(texto)
-        vista = {"docas": dict.fromkeys(cenas, DOCA)}
-        anotacao.localizar(desenho, (1000, 500), vista, cenas, pontos, fonte)
-        rotulos = {c.args[1]: (c.args[0], c.kwargs["fill"]) for c in desenho.text.call_args_list}
-        circulos = [(c.args[0], c.kwargs["outline"]) for c in desenho.ellipse.call_args_list]
+        vista = {"docas": dict.fromkeys(cenas, doca)}
+        anotacao.localizar(self.desenho, quadro, vista, cenas, pontos, fonte)
+        rotulos = {c.args[1]: (c.args[0], c.kwargs["fill"]) for c in self.desenho.text.call_args_list}
+        circulos = [(c.args[0], c.kwargs["outline"]) for c in self.desenho.ellipse.call_args_list]
         return rotulos, circulos
+
+    def test_id_fica_junto_ao_proprio_circulo_independentemente_da_ordem(self):
+        doca = {"vao": [[.15, .08], [.85, .08], [.85, .70], [.15, .70]]}
+        visitas = [({"rastro_id": f"r{i}"}, {"id": f"v{i}"}, {}) for i in (1, 2)]
+        avisos = [{"decisao": "aviso", "visita_id": f"v{i}"} for i in (1, 2)]
+        for a, b in (
+            ((192, 280), (192, 300)), ((320, 274), (320, 310)),
+            ((192, 280), (208, 280)), ((192, 220), (192, 236)),
+            ((192, 196), (192, 212)), ((634, 334), (634, 350)),
+        ):
+            for n, (p, q) in product(range(3), ((a, b), (b, a))):
+                with self.subTest(r1=p, r2=q, avisos=n):
+                    pontos = {"r1": (p[0]/640, p[1]/360), "r2": (q[0]/640, q[1]/360)}
+                    cena = Cena(visitas=visitas, ocorrencias=avisos[:n])
+                    rotulos, circulos = self.marcas({"A": cena}, pontos, (640, 360), doca)
+                    cena.visitas = visitas[::-1]
+                    self.assertEqual(self.marcas({"A": cena}, pontos, (640, 360), doca),
+                                     (rotulos, circulos))
+                    for i, (proprio, vizinho) in enumerate(((p, q), (q, p)), 1):
+                        centro, cor = rotulos[f"r{i}"]
+                        self.assertEqual(cor, anotacao.AVISO if i <= n else anotacao.DOCA)
+                        self.assertLess(dist(centro, proprio), dist(centro, vizinho))
+                        x, y = centro
+                        self.assertTrue(12 <= x <= 628 and 11 <= y <= 349)
+                        self.assertTrue(x > 556 or y + 11 < 218.52 or y - 11 > 252)
+
+    def test_no_canto_o_traco_liga_o_id_a_borda_sem_cruzar_o_outro_ponto(self):
+        visitas = [({"rastro_id": r}, {"id": v}, {}) for r, v in (("r1", "v1"), ("r2", "v2"))]
+        for primeiro, segundo in (("r1", "r2"), ("r2", "r1")):
+            pontos = {primeiro: (.006, .012), segundo: (.022, .044)}
+            rotulos, _ = self.marcas({"A": Cena(visitas=visitas)}, pontos)
+            traco, = self.desenho.line.call_args_list[2:]  # após os dois cantos do vão
+            inicio, fim = traco.args[0]
+            self.assertEqual(inicio, (12, 6))
+            self.assertEqual(fim, (rotulos[primeiro][0][0] - 12, 6))
+            self.assertGreater(rotulos[segundo][0][1], 22)
 
     def test_aviso_segue_a_visita_mesmo_com_espera_e_zonas_sobrepostas(self):
         dados = exemplo("com")
@@ -134,10 +172,10 @@ class TestLocalizacao(unittest.TestCase):
                 self.assertEqual(rotulos["[1]"][1], cor)
                 self.assertEqual(len(circulos), 2)
                 for rastro, centro, destaque in (("r1", x, anotacao.AVISO), ("r2", y, anotacao.DOCA)):
-                    (esquerda, topo), tinta = rotulos[rastro]
+                    (a, b), tinta = rotulos[rastro]
                     self.assertEqual(tinta, destaque)
-                    self.assertLessEqual(abs(esquerda - centro), 20)
-                    self.assertGreater(topo, 225)  # fora da base do vão
+                    self.assertLessEqual(abs(a - centro), 20)
+                    self.assertGreater(b - 11, 225)  # fora da base do vão
                     self.assertIn(((centro-5, 220, centro+5, 230), destaque), circulos)
         rotulos, circulos = self.marcas(espera, {})
         self.assertEqual(list(rotulos), ["[1]"])

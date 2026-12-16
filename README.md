@@ -36,7 +36,9 @@ Use a [calibração da câmera e o YOLOX-S local](docs/observacoes.md), NumPy, O
 
 O resultado contém somente `video.mp4` e `resultado.json`. Confira o título do MP4 contra `video_id`. A cópia silenciosa preserva a cena no referencial da calibração, sem aplicar a rotação dos metadados. As marcas no alto de cada vão correspondem aos números do painel lateral. O painel mostra o instante, a doca, o estado, o fluxo, as visitas e os sinais. Localize um aviso pelo ID e pela confirmação. O marcador de fim localiza uma confirmação sem quadro disponível no restante do episódio. O resumo sob a cena cobre o vídeo inteiro, inclusive em gravações sem aviso.
 
-Cada círculo traz o ID temporário do rastro, o mesmo que aparece ao lado da visita no painel. Procure o círculo apenas nos quadros amostrados. A permanência destaca o rastro da visita indicada. A espera destaca só o vão.
+Nos quadros amostrados, procure o ID temporário do rastro junto ao círculo. Confira o mesmo ID ao lado da visita no painel. Se faltar espaço junto ao ponto, siga o traço até a borda do círculo. A permanência destaca o rastro da visita indicada. A espera destaca só o vão.
+
+Quando dois pontos coincidem na imagem, os círculos não permitem distinguir as pessoas. Se não for possível posicionar o ID junto ao círculo nem ligá-lo por um traço livre, ele fica apenas no painel. Entre amostras, o painel pode indicar uma visita em andamento sem mostrar uma posição na cena.
 
 Confira o início e o fim ao lado do ID de cada visita, mesmo sem aviso. Uma borda do arquivo limita o que se pode afirmar fora da gravação. Uma lacuna da visita indica que se perdeu a evidência da transição daquele rastro. A perda de amostras de todas as pessoas aparece nos sinais da doca. O movimento pode ser incerto mesmo durante uma visita contínua.
 

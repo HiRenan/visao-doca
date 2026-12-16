@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from test_apresentacao import exemplo
-from test_avisos import aberto
+from test_avisos import aberto, visita
 from test_processamento import inspecionar
 from visao_doca import anotacao, video
 from visao_doca.processamento import processar
@@ -106,6 +106,32 @@ class TestApresentacaoControlada(ParSintetico):
         anotacao.gravar(self.entrada, self.copia, faixa, {"docas": {"d1": DOCA | FRENTE}}, dados, pontos)
         self.conferir_tempos(dados)
         self.ler_marcas()
+
+    def test_id_no_mp4_muda_junto_ao_ponto_certo_mesmo_com_cores_iguais(self):
+        import numpy as np
+        from cenas_fluxo import fundo
+
+        faixa = video.Faixa(1, 0, list(range(24)), 24)
+        visitas = [visita(0, 24, rastro=f"r{i}", nome=f"v{i}", doca="d1") for i in (1, 2, 3)]
+        dados = montar("teste", faixa, {"d1": [aberto(0, 24)]}, visitas, {})
+        alto, baixo = (.5, .76), (.5, .86)
+        # Substitua só r1 por r3. Mantenha r2 fixo primeiro embaixo e depois em cima.
+        pares = [{"r1": alto, "r2": baixo}, {"r3": alto, "r2": baixo},
+                 {"r2": alto, "r1": baixo}, {"r2": alto, "r3": baixo}]
+        self.apresentar(dados, [fundo()] * 24, {t: pares[t % 4] for t in range(24)})
+        pixels = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(self.copia), "-vf", "crop=100:108:270:244",
+            "-pix_fmt", "gray", "-threads", "1", "-f", "rawvideo", "pipe:1",
+        ], timeout=30)
+        cena = np.frombuffer(pixels, dtype=np.uint8).reshape(24, 108, 100).astype(int)
+        # Separe em y=292, a meia distância dos centros y=274 e y=310.
+        for t in (0, 20):  # antes e depois da confirmação
+            for i, superior in ((t, True), (t + 2, False)):
+                mudanca = np.abs(cena[i] - cena[i+1]) > 50
+                cima, baixo = mudanca[:48].sum(), mudanca[48:].sum()
+                alterado, fixo = (cima, baixo) if superior else (baixo, cima)
+                self.assertGreater(alterado, 8)
+                self.assertLess(fixo, 4)
 
     def test_duas_confirmacoes_transferencia_e_revisao_direta(self):
         import numpy as np
