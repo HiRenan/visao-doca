@@ -1,6 +1,6 @@
 # Regras de revisão de docas e presenças
 
-Esta especificação orienta a futura análise local em CPU. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado e ainda não aplicam estas regras. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no resultado e no vídeo marcado.
+O ensaio em memória `visao_doca.avisos` aplica as duas regras de duração a trechos já observados. O comando `processar` gera uma cópia com relógio e um JSON sem análise visual. As [observações experimentais](observacoes.md) ficam em arquivo separado. O [contrato JSON](contrato-json.md) mostra como conferir os mesmos intervalos no futuro resultado e no vídeo marcado.
 
 | O que revisar | Quando sinalizar |
 | --- | --- |
@@ -31,6 +31,8 @@ Avalie o fluxo pelo vão separadamente do estado da porta.
 Um veículo parado, pessoas andando em paralelo ao vão, movimento junto à mesa e um gesto isolado não comprovam transferência. Se o vão continuar livre para observação, esses movimentos por si só não interrompem a espera. Se puderem esconder uma passagem, registre a incerteza.
 
 ### Pessoas e visitas
+
+Para a permanência, a **área crítica** é a zona `proximidade` fora da `mesa` da mesma doca. A mesa inclui as bordas. Entrar nela interrompe a contagem desse rastro, mesmo que continue dentro de `proximidade`. Ao voltar, a contagem recomeça do zero. Estar apenas na zona `trabalho` não basta. As visitas físicas e as ocupações por zona permanecem inteiras. A mesa de outra doca ou a presença de outra pessoa à mesa não cortam a contagem. A espera da doca independe da ocupação da mesa.
 
 Use um identificador temporário por rastro no vídeo. Registre uma visita desde a primeira posição observada na zona até a saída, a perda de observação ou o fim do arquivo. Meça também passagens breves e visitas à mesa. Diferencie pouco deslocamento, deslocamento claro e movimento inconclusivo conforme a posição do corpo na geometria calibrada. Se só o movimento ficar incerto, preserve a presença ainda visível.
 
@@ -76,6 +78,20 @@ Considere os tempos iniciais e condições observáveis durante todo o trecho, s
 | [Exemplo sem ocorrências](exemplos/sem-ocorrencias.json) | A visita de 38 s alcança as duas bordas do arquivo. A obstrução em `[18, 21)` separa 18 s e 17 s de espera. Nenhum trecho confirma aviso. |
 
 Esses casos verificam a interpretação das regras. A acurácia visual em novas cenas exigirá avaliação local com referência humana independente.
+
+### Reproduzir as decisões sem vídeo
+
+Na raiz do projeto, execute com a biblioteca padrão do Python.
+
+```console
+python -B -S -m unittest discover -s tests -p "test_avisos*.py" -v
+```
+
+Nos dois exemplos, os testes passam a `avisos.medir` apenas a doca, a duração, a linha do tempo e as visitas com movimento. A zona `critica` já vem delimitada. Cada visita individual das [presenças por zona](presencas.md) traz a zona física em seu lugar. Se houver PTS, informe `escala_pts` e a duração exata em segundos como `Fraction(duracao_pts, escala_pts)`. A cobertura precisa explicitar os trechos inconclusivos. O ensaio devolve o resumo por doca e os trechos elegíveis, inclusive curtos, em frações de segundo.
+
+Use `avisos.decidir(medidas, espera_doca_s=30, permanencia_s=20)` para variar só os limiares. A confiança média é uma ressalva heurística sobre o vínculo e a visibilidade. Cada aviso reúne os sinais dos intervalos que o sustentam. A saída fica na memória, sem gerar identificadores finais ou avaliar gestos.
+
+No controle da mesa, mantenha os mesmos 45 s de proximidade e acrescente a visita do mesmo rastro à mesa em `[12, 23)`. A confirmação da pessoa passa de 20 s para 43 s. A espera da doca continua confirmada em 30 s. Ao testar um limiar de permanência de 12 s, os dois trechos confirmam avisos separados em 12 e 35 s. A presença e a ocupação da doca continuam com os mesmos 45 s.
 
 ## Decisões de negócio em aberto
 

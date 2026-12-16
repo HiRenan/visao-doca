@@ -56,7 +56,7 @@ O JSONL em UTF-8 tem os seguintes registros, na ordem de gravação.
 
 As zonas físicas `trabalho`, `proximidade` e `mesa` incluem as bordas. O mesmo rastro pode estar em várias zonas e docas ao mesmo tempo. Cada resumo vale para sua própria zona. Evite somar resumos sobrepostos. Uma mesa sem calibração fica fora da lista. Uma zona parcial ou totalmente fora do recorte pode perder visitas. **Zero segundos observados não comprovam que a zona estava vazia**, mesmo com cobertura geométrica completa.
 
-O ensaio mede a presença independentemente da porta, inclusive quando fechada. A correspondência com as categorias de negócio `critica` e `circulacao` segue em aberto. Não há classificação de postura, autorização, operação ou alerta.
+O ensaio mede a presença independentemente da porta, inclusive quando fechada. A [regra de permanência](regras.md#pessoas-e-visitas) considera crítica a proximidade fora da mesa da mesma doca. O diagnóstico mantém as zonas físicas sem classificar postura, autorização, operação ou alerta.
 
 ## Tempos e lacunas
 
