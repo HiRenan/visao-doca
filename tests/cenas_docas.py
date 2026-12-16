@@ -201,6 +201,21 @@ def marcas_no_patamar(vao, polaridade=1, refletida=False):
         yield tipo, vizinha, ambas
 
 
+def base_com_junta_distante(vao, contraste=14, polaridade=1, refletida=False):
+    """Varie o realce sem alterar a base nem a junta além do fundo."""
+    imagens = par_com_faixa("sem base", vao)
+    perfil = (-6, -16, -26, -26, -7, 0, 14, 14)
+    inicio, junta = 83, 74
+    if refletida:
+        perfil = perfil[::-1]
+        inicio, junta = 84, 96
+    for imagem in imagens:
+        for y, valor in enumerate(perfil, inicio):
+            pintar_faixa(imagem, vao, 0, y, 100, y + 1, 100 + polaridade * valor)
+        pintar_faixa(imagem, vao, 0, junta, 100, junta + 2, 100 - polaridade * contraste)
+    return imagens
+
+
 def base_suavizada(vao, polaridade=1):
     """Preserve o patamar de contraste 26 e acrescente uma sombra vizinha."""
     _, base = par_com_faixa("sem base", vao)

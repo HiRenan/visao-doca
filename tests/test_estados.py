@@ -152,16 +152,50 @@ class TestSinais(unittest.TestCase):
                         self.assertFalse(medidas["painel"]["bases_y"])
 
     def test_volta_do_patamar_preserva_base_com_junta_distante_na_janela(self):
-        from cenas_docas import RETO, par_com_faixa, pintar_faixa
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
 
-        # A volta de 74 até 100 soma 10 + 10 + 6. A inversão seguinte
-        # pertence à junta em 74, distante da base e ainda dentro da janela.
-        _, imagem = par_com_faixa("sem base", RETO)
-        for y, tom in enumerate((94, 84, 74, 74, 93, 100, 114, 114), start=83):
-            pintar_faixa(imagem, RETO, 0, y, 100, y + 1, tom)
-        leitura, medidas = analisar(imagem, RETO)
-        self.assertEqual(leitura[:2], ("fechada", None))
-        self.assertEqual(medidas["painel"]["bases_y"], [87])
+        # A volta de 10 + 10 + 6 chega ao fundo antes da junta.
+        for contraste, sinal, refletida in product((0, 14, 26), (-1, 1), (False, True)):
+            with self.subTest(contraste=contraste, sinal=sinal, refletida=refletida):
+                _, imagem = base_com_junta_distante(RETO, contraste, sinal, refletida)
+                if refletida:
+                    pintar_faixa(imagem, RETO, 0, 93, 100, 94, 100 + sinal)
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("fechada", None))
+                self.assertEqual(medidas["painel"]["bases_y"], [87])
+                self.assertEqual(medidas["painel"]["apoio_base"], [1, 1, 1])
+
+    def test_volta_do_patamar_exige_fundo_antes_da_inversao(self):
+        from cenas_docas import RETO, base_com_junta_distante, pintar_faixa
+
+        # A volta chega ao fundo em 92. Duas células ainda não cobrem
+        # um gradiente completo, mesmo com mais fundo depois da junta.
+        for y, porta in ((94, "inconclusiva"), (95, "fechada")):
+            with self.subTest(y=y):
+                _, imagem = base_com_junta_distante(RETO, contraste=0, refletida=True)
+                pintar_faixa(imagem, RETO, 0, y, 100, y + 2, 86)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], (porta, None))
+
+    def test_volta_do_patamar_nao_confunde_luz_espessa_com_fundo(self):
+        from cenas_docas import RETO, pintar_faixa, transicao_interna
+
+        # A luz dura sete células. O fundo pode variar entre os dois lados.
+        for sinal, fundo, luz in product((-1, 1), (0, -2), (14, 11)):
+            with self.subTest(sinal=sinal, fundo=fundo, luz=luz):
+                _, imagem = transicao_interna(RETO, sinal)
+                tom = 100 + sinal * fundo
+                pintar_faixa(imagem, RETO, 0, 76, 100, 85, tom)
+                pintar_faixa(imagem, RETO, 0, 77, 100, 84, tom + sinal * luz)
+                pintar_faixa(imagem, RETO, 0, 81, 100, 82, tom + sinal * (luz - 1))
+                leitura, medidas = analisar(imagem, RETO)
+                self.assertEqual(leitura[:2], ("inconclusiva", None))
+                self.assertFalse(medidas["painel"]["bases_y"])
+
+                # Na outra borda, a saída de 118 para 107 ainda não
+                # alcançou o fundo 100. O contraste da faixa continua 18.
+                pintar_faixa(imagem, RETO, 0, 89, 100, 91, 100 + sinal * 18)
+                pintar_faixa(imagem, RETO, 0, 91, 100, 92, 100 + sinal * 7)
+                self.assertEqual(analisar(imagem, RETO)[0][:2], ("inconclusiva", None))
 
     def test_volta_do_patamar_confere_o_fundo_do_lado_da_marca(self):
         from cenas_docas import RETO, pintar_faixa, transicao_interna

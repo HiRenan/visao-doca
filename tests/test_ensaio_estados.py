@@ -129,19 +129,36 @@ class TestEvidencia(unittest.TestCase):
                 imagens = [antes] * 10 + [depois] * 10 + [antes] * 10
                 self.conferir_inconclusivo(*self.medir(imagens, RETO))
 
-    def test_transicao_interna_preserva_fechamento_com_sombra(self):
-        from cenas_docas import RETO, base_suavizada
-
-        base, sombra = base_suavizada(RETO)
-        quadros, resumo = self.medir([base] * 10 + [sombra] * 10 + [base] * 10, RETO)
+    def conferir_fechamento_continuo(self, quadros, resumo):
         self.assertEqual(resumo["estado_pts"]["fechada"], 90000)
         for quadro in quadros:
             self.assertEqual(quadro["candidato"]["porta"], "fechada")
             self.assertIsNone(quadro["candidato"]["veiculo"])
-        for trecho in resumo["intervalos"]:
-            self.assertEqual(trecho["inicio_porta_pts"], 0)
-            self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
-            self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+        self.assertEqual(len(resumo["intervalos"]), 1)
+        trecho = resumo["intervalos"][0]
+        self.assertEqual((trecho["inicio_pts"], trecho["fim_pts"]), (0, 90000))
+        self.assertEqual((trecho["porta"], trecho["veiculo"]), ("fechada", None))
+        self.assertEqual(trecho["inicio_porta_pts"], 0)
+        self.assertEqual(trecho["confirmacao_porta_pts"], 15000)
+        self.assertIsNone(trecho["confirmacao_veiculo_pts"])
+
+    def test_volta_do_patamar_preserva_fechamento_com_junta_distante(self):
+        from cenas_docas import RETO, base_com_junta_distante
+
+        normal, realce = base_com_junta_distante(RETO)
+        _, mesmo_tom = base_com_junta_distante(RETO, contraste=26)
+        for caso, antes in (("realce temporário", normal), ("junta variável", mesmo_tom),
+                            ("realce e junta fixos", realce)):
+            with self.subTest(caso=caso):
+                imagens = [antes] * 10 + [realce] * 10 + [antes] * 10
+                self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
+
+    def test_transicao_interna_preserva_fechamento_com_sombra(self):
+        from cenas_docas import RETO, base_suavizada
+
+        base, sombra = base_suavizada(RETO)
+        imagens = [base] * 10 + [sombra] * 10 + [base] * 10
+        self.conferir_fechamento_continuo(*self.medir(imagens, RETO))
 
     def test_marcas_na_borda_da_base_nao_confirmam_fechamento(self):
         from cenas_docas import INCLINADO, RETO, marcas_na_borda

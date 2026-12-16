@@ -165,7 +165,26 @@ def bordas_base(luz, gy, pares):
             niveis, duplas = niveis[::-1], duplas[::-1]
         niveis = niveis * (-sentido if acima else sentido)
         passos = np.diff(niveis, axis=0)
-        oposta = extremos(-passos, -duplas).any(axis=0)
+        return niveis, passos, duplas, extremos(-passos, -duplas)
+
+    def fundo_sustentado(distancia, inversao, oposto, salto):
+        # Use a extensão de um gradiente (três células) nos dois lados.
+        # Na saída da outra marca, o primeiro salto pode parar a meio caminho.
+        # Tome o menor contraste com o patamar nas três primeiras amostras.
+        niveis, _, _, saidas = oposto
+        apos = np.logical_or.accumulate(saidas, axis=0)
+        apos[3:] &= ~apos[:-3]
+        exterior = np.min(niveis[1:], axis=0, where=apos, initial=np.inf)
+        referencia = salto + (exterior - niveis[0])
+        # Uma luz espessa também pode ter tom estável. Exija o mesmo
+        # fundo antes da inversão, com contraste suficiente nos dois lados.
+        apoio = (distancia >= limiar) & (np.abs(distancia - referencia) < _GRADIENTE_MINIMO)
+        apoio &= ~np.logical_or.accumulate(inversao, axis=0)
+        sustentado = (apoio[:-2] & apoio[1:-1] & apoio[2:]).any(axis=0)
+        return saidas[:-2].any(axis=0) & (referencia >= limiar) & sustentado
+
+    def avaliar(lado, oposto, salto):
+        niveis, passos, duplas, saidas = lado
 
         # Um patamar ou uma inversão encerra a transição desse lado.
         continuos = np.logical_and.accumulate(passos > 0, axis=0)
@@ -179,15 +198,15 @@ def bordas_base(luz, gy, pares):
         if propria.any():
             # Só o último ponto do patamar precede um passo não nulo.
             primeiro = -np.sum(passos[1:], axis=0, where=patamar[:-1])
-            # Uma inversão após a volta só delimita outra marca se voltar
-            # a um fundo distinto dos dois extremos. Uma junta distante
-            # que volta ao próprio tom do patamar não separa as marcas.
+            # A inversão deve chegar a um tom distinto dos dois extremos.
+            # Se a volta já se sustentou no fundo, a inversão é de outra faixa.
             distancia = niveis[0] - niveis[1:]
             fundo = (distancia >= _GRADIENTE_MINIMO) & (total - distancia >= _GRADIENTE_MINIMO)
-            inversao = (extremos(passos, duplas) & fundo).any(axis=0)
-            vizinha = (total - primeiro >= _GRADIENTE_MINIMO) & inversao
-            propria &= (primeiro >= limiar) | ~vizinha
-        return oposta, outra, propria
+            inversao = extremos(passos, duplas) & fundo
+            vizinha = (primeiro < limiar) & (total - primeiro >= _GRADIENTE_MINIMO) & inversao.any(axis=0)
+            if (propria & vizinha).any():
+                propria &= ~vizinha | fundo_sustentado(distancia, inversao, oposto, salto)
+        return saidas.any(axis=0), outra, propria
 
     contraste = np.abs(gradientes)
     fortes = contraste >= limiar
@@ -198,8 +217,10 @@ def bordas_base(luz, gy, pares):
     for i in np.flatnonzero((comuns & soma).any(axis=1)):
         y = inicio + i
         sentido = np.sign(passo[i])
-        antes, acima, base_acima = contexto(y - alcance, y, sentido, acima=True)
-        depois, abaixo, base_abaixo = contexto(y + 1, min(y + 1 + alcance, fim), sentido, acima=False)
+        superior = contexto(y - alcance, y, sentido, acima=True)
+        inferior = contexto(y + 1, min(y + 1 + alcance, fim), sentido, acima=False)
+        antes, acima, base_acima = avaliar(superior, inferior, modulo[i])
+        depois, abaixo, base_abaixo = avaliar(inferior, superior, modulo[i])
         # Mantenha o veto dos dois saltos diretos. Para uma transição
         # suavizada, confira a contribuição do mesmo lado da borda.
         combinada = (outro[i] >= _GRADIENTE_MINIMO)
