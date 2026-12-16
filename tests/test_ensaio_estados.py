@@ -103,6 +103,25 @@ class TestEvidencia(unittest.TestCase):
                     (60000, 90000, "aberta", False, 60000, 75000, 75000),
                 ])
 
+    def test_perspectiva_deslocada_recusa_ligacoes_externas(self):
+        from cenas_docas import RETO, ligacoes_externas
+
+        for caso, controle, ligada in ligacoes_externas():
+            painel = caso == "painel"
+            porta = "fechada" if painel else "inconclusiva"
+            for taxa in (10, 30):
+                with self.subTest(caso=caso, taxa=taxa):
+                    imagens = [controle] * taxa + [ligada] * taxa + [controle] * taxa
+                    quadros, resumo = self.medir(imagens, RETO, taxa=taxa)
+                    for q in quadros:
+                        self.assertEqual(q["candidato"]["porta"], porta)
+                        self.assertIsNone(q["candidato"]["veiculo"])
+                    self.assertEqual([
+                        (t["inicio_pts"], t["fim_pts"], t["porta"], t["veiculo"],
+                         t["inicio_porta_pts"], t["confirmacao_porta_pts"], t["confirmacao_veiculo_pts"])
+                        for t in resumo["intervalos"]
+                    ], [(0, 90000, porta, None, 0 if painel else None, 15000 if painel else None, None)])
+
     def conferir_inconclusivo(self, quadros, resumo):
         duracao = len(quadros) * 3000
         self.assertEqual(resumo["estado_pts"]["inconclusivo"], duracao)

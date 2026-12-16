@@ -57,7 +57,7 @@ class Grade:
         horizontais_painel = (dy >= limiar_borda(contraste_painel)) & direcao_horizontal
         verticais = (dx >= limiar) & (dx > 2 * dy)
         bordas = (dx >= limiar) | (dy >= limiar)
-        profundidade = medir_profundidade(luz, gx, gy, limiar, bordas)
+        profundidade = medir_profundidade(luz, gx, gy, limiar)
         ha_profundidade = profundidade["par_principal_valido"] or "par_alternativo" in profundidade
         medidas.update({
             "densidade_bordas": [float(bordas[a:b, 3:97].mean()) for a, b in ((3, 56), (56, 83))],
@@ -454,7 +454,7 @@ def obliquas(bordas_esq, bordas_dir):
     return medidas
 
 
-def medir_profundidade(luz, gx, gy, limiar, bordas):
+def medir_profundidade(luz, gx, gy, limiar):
     """Confira a direção em uma vizinhança maior se só uma reta teve apoio."""
     dx = np.abs(gx)
     fortes = dx >= limiar
@@ -486,13 +486,56 @@ def medir_profundidade(luz, gx, gy, limiar, bordas):
     par = {**medidas, lado: reta}
     if par["direita"]["x82"] - par["esquerda"]["x82"] < _SEPARACAO_MINIMA:
         return medidas
-    if mesmo_piso(par, luz, gx, fortes, limiar, bordas):
+    if mesmo_piso(par, luz, gx, gy, fortes, limiar):
         par["par_principal_valido"] = True
         return par
     return medidas
 
 
-def mesmo_piso(par, luz, gx, fortes, limiar, bordas):
+def contorno_piso(par, luz, gx, gy, sentido, limiar):
+    """Siga as laterais até o fundo e ligue-as só pela borda entre as pontas."""
+    y = np.arange(83)
+    x = np.arange(luz.shape[1])
+
+    def lateral(linha, sinal):
+        previsto = linha["x82"] + (y - 82) * linha["inclinacao"]
+        perto = np.abs(x - previsto[:, None]) <= 2
+        return previsto, perto & (gx[:83] * sinal >= limiar)
+
+    e, esquerda = lateral(par["esquerda"], sentido)
+    d, direita = lateral(par["direita"], -sentido)
+    # Parta da primeira linha da busca. Uma faixa no meio das retas
+    # não pode servir de fundo nem ligar trechos separados das laterais.
+    ambas = esquerda.any(axis=1) & direita.any(axis=1)
+    fundo = np.flatnonzero(~ambas[:_Y[0] + 1]).max(initial=2) + 1
+    if fundo <= 3 or fundo > _Y[0]:
+        return None
+    a, b = e[fundo], d[fundo]
+    interior = (x > a + 2) & (x < b - 2)
+    if not interior.any():
+        return None
+
+    # Uma faixa pode ter a mesma borda que o piso. Descarte-a se o
+    # tom interno reaparecer em metade da largura ou mais acima dela.
+    diferenca = luz[fundo + 1, interior] - luz[3:fundo, interior]
+    if ((np.abs(diferenca) < limiar).mean(axis=1) >= 0.5).any():
+        return None
+
+    # Uma travessa pode mudar de polaridade ao cruzar as laterais.
+    topo = slice(fundo - 1, fundo + 2)
+    prolongamento = (np.abs(gy[topo]) >= limiar).any(axis=0)
+    fora = ((x >= 3) & (x < a - 2), (x < 97) & (x > b + 2))
+    if all(prolongamento[lado].mean() >= _APOIO_MINIMO for lado in fora):
+        return None
+
+    laterais = esquerda | direita
+    laterais[:fundo] = False
+    entre = (x >= a - 2) & (x <= b + 2)
+    laterais[topo] |= entre & (gy[topo] * sentido >= limiar)
+    return componentes(laterais, diagonais=True)
+
+
+def mesmo_piso(par, luz, gx, gy, fortes, limiar):
     # As primeiras transições vistas do centro devem acompanhar as duas
     # retas e delimitar a mesma superfície, sem outra borda entre elas.
     y = _Y[:27]
@@ -512,13 +555,16 @@ def mesmo_piso(par, luz, gx, fortes, limiar, bordas):
     x = np.arange(3, 97)
     for fora in (x < e[:, None], x > d[:, None]):
         comuns &= 2 * (contraste & fora).sum(axis=1) > fora.sum(axis=1)
+    sentido = np.sign(sinal[comuns].sum())
+    comuns &= sinal == sentido
     if comuns.mean() < _APOIO_MINIMO:
         return False
 
-    # Uma união apenas pela base não liga os lados na região observada.
-    contornos = componentes(bordas[:83], diagonais=True)
-    comuns &= contornos[y, e] == contornos[y, d]
-    grupos = contornos[y, e] * sinal
+    contornos = contorno_piso(par, luz, gx, gy, sentido, limiar)
+    if contornos is None:
+        return False
+    grupos = contornos[y, e]
+    comuns &= (grupos != 0) & (grupos == contornos[y, d])
     ids, contagens = np.unique(grupos[comuns], return_counts=True)
     if contagens.max(initial=0) < len(y) * _APOIO_MINIMO:
         return False

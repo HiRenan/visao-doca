@@ -93,6 +93,45 @@ def pintar_faixa(imagem, vao, x, y, u, v, tom):
     ImageDraw.Draw(imagem).polygon(projetar(vao, imagem.size, vertices), fill=(tom,) * 3)
 
 
+def ligacoes_externas(vao=RETO, faixa=(65, 67, 40)):
+    """Ligue duas marcas pela faixa transversal, pela moldura ou pelas juntas."""
+    tamanho = (640, 360)
+
+    def pintar(imagem, tom, esquerda, direita):
+        desenho = ImageDraw.Draw(imagem)
+        for pontos in (esquerda, direita):
+            desenho.polygon(projetar(vao, tamanho, pontos), fill=(tom,) * 3)
+
+    def marcas(imagem):
+        pintar(imagem, 201, [(0, 51), (26, 51), (10, 100), (0, 100)],
+               [(46, 51), (100, 51), (100, 100), (90, 100)])
+
+    for caso in ("base", "detalhes"):
+        lisa = cena("lisa", tamanho, vao)
+        marcas(lisa)
+        if caso == "base":
+            pintar_faixa(lisa, vao, 0, 91, 100, 93, 60)
+        else:
+            for x in (10, 45, 80):
+                pintar_faixa(lisa, vao, x, 15, x + 8, 35, 75)
+        ligada = lisa.copy()
+        inicio, fim, tom = faixa
+        pintar_faixa(ligada, vao, 0, inicio, 100, fim, tom)
+        yield caso, lisa, ligada
+
+    moldura = cena("moldura", tamanho, vao).point(lambda v: 100 if v == 130 else v)
+    pintar(moldura, 80, [(16, 53), (25, 53), (16, 85)], [(55, 53), (84, 53), (84, 85)])
+    cortada = moldura.copy()
+    pintar_faixa(cortada, vao, 48, 0, 52, 22, 112)
+    yield "moldura", cortada, moldura
+
+    painel = cena("fechada", tamanho, vao)
+    pintado = painel.copy()
+    marcas(pintado)
+    pintar_faixa(pintado, vao, 0, 91, 100, 93, 60)
+    yield "painel", painel, pintado
+
+
 def marcas_no_painel():
     """Mantenha o realce e varie só uma marca, sem apagar as juntas."""
     for tipo, vao, marca in (
