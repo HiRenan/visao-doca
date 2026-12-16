@@ -88,16 +88,20 @@ class TestImagens(unittest.TestCase):
             rastros = {v["id"]: p["rastro_id"] for p in controle for v in p["visitas"]}
             for x, visiveis in ((288, ["r2"]), (432, ["r1"]), (120, ["r1", "r2"])):
                 area = (x, 166, x + 68, 324)
-                for inicio, fim in ((2, 4), (7, 9), (12, 13), (14, 15)):
+                # A volta na amostra de 1 s pode anteceder a extensão ou coincidir
+                # com o pico do gesto que começou em 0,9 s.
+                for inicio, fim, gesto in ((2, 4, 11), (7, 9, 11), (12, 13, 11), (14, 15, 11),
+                                           (8, 10, 11), (8, 10, 9), (7, 9, 9)):
                     for tom in (0, 99, 255):
                         corte = (inicio, fim, tom)
-                        with self.subTest(hz=hz, area=area, corte=corte):
-                            dados, _ = medir("dupla", f, oclusao=corte, cobertura=area)
+                        with self.subTest(hz=hz, area=area, corte=corte, gesto=gesto):
+                            dados, _ = medir("dupla", f, oclusao=corte, cobertura=area,
+                                             inicio_gesto=gesto)
                             self.assertEqual(dados["presencas"], controle)
                             self.assertCountEqual(
                                 [(rastros[o["visita_id"]], o["inicio_s"] * 10, o["fim_s"] * 10)
                                  for o in dados["ocorrencias"]],
-                                [(r, 11, 14) for r in visiveis])
+                                [(r, gesto, gesto + 3) for r in visiveis])
 
     def test_oclusao_local_entre_amostras_exige_nova_aproximacao(self):
         from cenas_gestos import faixa
@@ -127,6 +131,31 @@ class TestImagens(unittest.TestCase):
         # Uma mudança ampla continua interrompendo a aproximação em toda a doca.
         dados, _ = medir("base", oclusao=(2, 3, 99), cobertura=(100, 64, 226, 209))
         self.assertEqual(dados["ocorrencias"], [])
+
+    def test_recuperacao_sobre_a_ponta_ou_dois_corpos_nao_confirma_recuo(self):
+        from cenas_fluxo import FRENTE
+        from cenas_gestos import cena, desenhar, faixa
+        from visao_doca.geometria import Transformacao
+        from visao_doca.sinais_gesto import Regiao
+
+        t = Transformacao.criar((640, 360), [0, 0, 1, 1], None)
+        imagens = [im for im, _ in cena("base", faixa())]
+        # A mudança junto a r2 fica separada, cobre a ponta de r1 ou une os corpos.
+        for x, y, esperado in ((340, 216, {}), (328, 216, None), (320, 182, None)):
+            with self.subTest(x=x, y=y):
+                local = Regiao(FRENTE["vao"], t)
+                corpos = {"r1": Corpo((304, 288), 120)}
+                for imagem in imagens[9:12]:
+                    rgb = imagem.tobytes()
+                    self.assertFalse(local.ocultos(rgb, corpos))
+                    sinais = local.medir(rgb, corpos)
+                volta = imagens[14].copy()
+                desenhar(volta, 366, 288)
+                volta.paste((16,) * 3, (x, y, 366, y + 16))
+                corpos["r2"] = Corpo((366, 288), 120)
+                rgb = volta.tobytes()
+                self.assertFalse(local.ocultos(rgb, corpos))
+                self.assertEqual(local.medir(rgb, corpos, [sinais["r1"]]), esperado)
 
     def test_oclusao_com_contraste_e_deslocamento_normal_entre_amostras(self):
         from PIL import ImageDraw

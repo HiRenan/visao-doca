@@ -28,7 +28,8 @@ def faixa(hz=10):
     return Faixa(30000, 36000, list(range(0, 75000, 30000 // hz)), 75000, (640, 360))
 
 
-def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobertura=None):
+def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobertura=None,
+         inicio_gesto=11):
     base = fundo(INCLINADA if caso == "perspectiva" else FRENTE,
                  "livre" if caso == "direita" else "fechada")
     for pts in tempos.pts:
@@ -37,7 +38,7 @@ def cena(caso, tempos, lado=None, alternar=False, oclusao=None, atraso=0, cobert
         imagem = base.copy()
         x = {"esquerda": 192, "direita": 448, "canto": 192}.get(caso, 304)
         y = 318 if i < 5 and caso not in ("sem aproximação", "paralela") else 288
-        extensao = {11: 1, 12: 2, 13: 1}.get(i, 0)
+        extensao = {0: 1, 1: 2, 2: 1}.get(i - inicio_gesto, 0)
         if caso == "dois":
             extensao = extensao or {15: 1, 16: 2, 17: 1}.get(i, 0)
         if caso == "sem retorno" and i >= 12:

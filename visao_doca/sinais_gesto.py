@@ -8,6 +8,7 @@ from .sinais_doca import componentes, menor_borda
 
 
 _DISTANTE = object()
+_RECUPERACAO = object()
 _CONTRASTE_MINIMO = 24
 _VIZINHANCA = 0.18
 
@@ -48,6 +49,7 @@ class Regiao:
         self.referencia = None
         self.estavel = False
         self.janelas = {}
+        self.sem_janela_anterior = set()
         cantos = [t.projetar(p) for p in vao]
         originais = [(x * t.quadro[0], y * t.quadro[1]) for x, y in vao]
         self.valida = min(menor_borda(cantos), menor_borda(originais)) >= 64
@@ -80,6 +82,7 @@ class Regiao:
                 perdas.add(rastro)
             else:
                 self.janelas[rastro] = luz
+        self.sem_janela_anterior = self.janelas.keys() - anteriores.keys()
         return perdas
 
     def localizar(self, linhas, colunas, corpos, anteriores):
@@ -88,7 +91,7 @@ class Regiao:
         y = self.y[linhas, colunas] + 0.5
         alvo = self.alvo[linhas, colunas]
         proximos = []
-        junto_ao_corpo = False
+        vizinhos = set()
         for rastro, ((a, b), altura) in corpos.items():
             if altura <= 0:
                 continue
@@ -96,15 +99,17 @@ class Regiao:
             # contínua desde a vizinhança do ponto superior estimado pela caixa.
             dx, dy = (x-a) / altura, (y-b) / altura
             if ((np.abs(dx) <= _VIZINHANCA) & (dy >= -1) & (dy <= 0)).any():
-                junto_ao_corpo = True
+                vizinhos.add(rastro)
             raios = np.hypot(dx, dy + 0.7)
             if raios.min() <= _VIZINHANCA:
                 proximos.append((rastro, altura, raios))
-        # Uma mudança separada dos corpos visíveis e dos alcances em curso
-        # não deve interromper outro gesto. Sobreposição não comprova retorno.
+        # Só isole a volta de um corpo se a mudança poupar os outros corpos
+        # e os últimos alcances. Sobreposição não comprova recuo.
         blocos = frozenset((linhas * self.x.shape[1] + colunas).tolist())
-        if not junto_ao_corpo and all(blocos.isdisjoint(a.blocos) for a in anteriores):
-            return _DISTANTE
+        if not vizinhos or vizinhos & self.sem_janela_anterior:
+            if len(vizinhos) > 1 or any(not blocos.isdisjoint(a.blocos) for a in anteriores):
+                return None
+            return _RECUPERACAO if vizinhos else _DISTANTE
         if len(proximos) != 1 or alvo.sum() < 3:
             return None
         rastro, altura, raios = proximos[0]
@@ -144,7 +149,7 @@ class Regiao:
         blocos = pares[:, :-1] & pares[:, 1:]
         sinais = {}
         if blocos.sum() >= BLOCOS_MINIMOS:
-            sinais = self.alcances(blocos, corpos, anteriores)
+            sinais = self.alcances(blocos, corpos, anteriores, luz)
         if sinais is None:
             self.referencia = None
         elif not sinais:
@@ -152,14 +157,21 @@ class Regiao:
             self.estavel = True
         return sinais
 
-    def alcances(self, blocos, corpos, anteriores):
+    def alcances(self, blocos, corpos, anteriores, luz):
         rotulos = componentes(blocos, diagonais=True)
         sinais = {}
         for rotulo in np.flatnonzero(np.bincount(rotulos.ravel()) >= BLOCOS_MINIMOS):
             if rotulo == 0:
                 continue
-            leitura = self.localizar(*np.nonzero(rotulos == rotulo), corpos, anteriores)
+            linhas, colunas = np.nonzero(rotulos == rotulo)
+            leitura = self.localizar(linhas, colunas, corpos, anteriores)
             if leitura is _DISTANTE:
+                continue
+            if leitura is _RECUPERACAO:
+                # Atualize só os blocos recuperados, mesmo com outro alcance em curso.
+                for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                    pontos = linhas + i, colunas + j
+                    self.referencia[pontos] = luz[pontos]
                 continue
             if not self.estavel or leitura is None or leitura[0] in sinais:
                 # Mudança sem localização única. Não confunda a perda com recuo.
